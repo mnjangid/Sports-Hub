@@ -1,6 +1,6 @@
 import type { Request, Response, NextFunction } from "express";
 import { prisma } from "../db/prisma.js";
-import type { ScoreEvent } from "../../generated/prisma/browser.js";
+import { isValidUuid } from "../utils/validation.js";
 
 type ResourceType = "team" | "membership" | "match" | "innings" | "scoreEvent";
 
@@ -16,10 +16,18 @@ export function requireTournamentSportAccess(options: AuthorizationOptions) {
     try {
       const authUser = res.locals.authUser;
 
-      if (!authUser?.userId || !authUser?.universityId) {
+      if (!authUser?.userId) {
         res.status(401).json({
           success: false,
           message: "Authentication required.",
+        });
+        return;
+      }
+
+      if (!authUser.universityId) {
+        res.status(403).json({
+          success: false,
+          message: "A university-scoped account is required for this operation.",
         });
         return;
       }
@@ -31,10 +39,10 @@ export function requireTournamentSportAccess(options: AuthorizationOptions) {
         source === "body" ? req.body?.[fieldName] : req.params[fieldName];
 
       const id = Array.isArray(rawId) ? rawId[0] : rawId;
-      if (typeof id !== "string" || !id.trim()) {
+      if (!isValidUuid(id)) {
         res.status(400).json({
           success: false,
-          message: "A valid resource id is required.",
+          message: "A valid resource id UUID is required.",
         });
         return;
       }
@@ -306,7 +314,7 @@ export async function requireTeamSportAccess(
     const authUser = res.locals.authUser;
     const { teamId } = req.body;
 
-    if (!authUser?.userId || !authUser?.universityId) {
+    if (!authUser?.userId) {
       res.status(401).json({
         success: false,
         message: "Authentication required.",
@@ -314,10 +322,18 @@ export async function requireTeamSportAccess(
       return;
     }
 
-    if (typeof teamId !== "string" || !teamId.trim()) {
+    if (!authUser.universityId) {
+      res.status(403).json({
+        success: false,
+        message: "A university-scoped account is required for this operation.",
+      });
+      return;
+    }
+
+    if (!isValidUuid(teamId)) {
       res.status(400).json({
         success: false,
-        message: "A valid teamId is required.",
+        message: "A valid teamId UUID is required.",
       });
       return;
     }

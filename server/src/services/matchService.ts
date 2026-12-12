@@ -12,6 +12,7 @@ type CreateMatchInput = {
 };
 
 type ListMatchesInput = {
+  universityId: string;
   tournamentId?: string;
   teamId?: string;
   status?: MatchStatus;
@@ -69,7 +70,13 @@ export async function createMatch(input: CreateMatchInput) {
 }
 
 export async function listMatches(input: ListMatchesInput) {
-  const where: Prisma.MatchWhereInput = {};
+  const where: Prisma.MatchWhereInput = {
+    tournament: {
+      sport: {
+        universityId: input.universityId,
+      },
+    },
+  };
 
   if (input.tournamentId) {
     where.tournamentId = input.tournamentId;
@@ -92,9 +99,16 @@ export async function listMatches(input: ListMatchesInput) {
   });
 }
 
-export async function getMatch(id: string) {
-  const match = await prisma.match.findUnique({
-    where: { id },
+export async function getMatch(id: string, universityId: string) {
+  const match = await prisma.match.findFirst({
+    where: {
+      id,
+      tournament: {
+        sport: {
+          universityId,
+        },
+      },
+    },
     include: {
       tournament: {
         select: { id: true, name: true },

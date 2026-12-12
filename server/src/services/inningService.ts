@@ -11,15 +11,13 @@ type CreateInningsInput = {
 };
 
 type ListInningsInput = {
+  universityId: string;
   matchId?: string;
   status?: InningsStatus;
 };
 
 type UpdateInningsInput = {
-  totalRuns?: number;
-  wickets?: number;
-  totalBalls?: number;
-  status?: InningsStatus;
+  status: InningsStatus;
 };
 
 export async function createInnings(input: CreateInningsInput) {
@@ -62,7 +60,15 @@ export async function createInnings(input: CreateInningsInput) {
 }
 
 export async function listInnings(input: ListInningsInput) {
-  const where: Prisma.InningsWhereInput = {};
+  const where: Prisma.InningsWhereInput = {
+    match: {
+      tournament: {
+        sport: {
+          universityId: input.universityId,
+        },
+      },
+    },
+  };
 
   if (input.matchId) {
     where.matchId = input.matchId;
@@ -80,9 +86,18 @@ export async function listInnings(input: ListInningsInput) {
   });
 }
 
-export async function getInnings(id: string) {
-  const innings = await prisma.innings.findUnique({
-    where: { id },
+export async function getInnings(id: string, universityId: string) {
+  const innings = await prisma.innings.findFirst({
+    where: {
+      id,
+      match: {
+        tournament: {
+          sport: {
+            universityId,
+          },
+        },
+      },
+    },
     include: {
       match: {
         select: {
@@ -117,33 +132,59 @@ export async function updateInnings(
 ) {
   const innings = await prisma.innings.findUnique({
     where: { id },
+    include: {
+      match: {
+        select: { id: true, status: true },
+      },
+    },
   });
 
   if (!innings) {
     throw new AppError(404, "Innings not found");
   }
 
-  const data: Prisma.InningsUncheckedUpdateInput = {};
+  const allowedTransitions: Record<InningsStatus, InningsStatus[]> = {
+    NOT_STARTED: ["IN_PROGRESS"],
+    IN_PROGRESS: ["COMPLETED", "DECLARED"],
+    COMPLETED: [],
+    DECLARED: [],
+  };
 
-  if (input.totalRuns !== undefined) {
-    data.totalRuns = input.totalRuns;
+  if (!allowedTransitions[innings.status].includes(input.status)) {
+    throw new AppError(
+      409,
+      `Cannot transition innings from ${innings.status} to ${input.status}`,
+    );
   }
 
-  if (input.wickets !== undefined) {
-    data.wickets = input.wickets;
-  }
+  if (input.status === "IN_PROGRESS") {
+    if (innings.match.status !== "LIVE") {
+      throw new AppError(
+        409,
+        "Match must be LIVE before starting an innings",
+      );
+    }
 
-  if (input.totalBalls !== undefined) {
-    data.totalBalls = input.totalBalls;
-  }
+    const activeOtherInnings = await prisma.innings.findFirst({
+      where: {
+        matchId: innings.matchId,
+        status: "IN_PROGRESS",
+        id: { not: innings.id },
+      },
+      select: { id: true },
+    });
 
-  if (input.status !== undefined) {
-    data.status = input.status;
+    if (activeOtherInnings) {
+      throw new AppError(
+        409,
+        "Another innings in this match is already in progress",
+      );
+    }
   }
 
   return prisma.innings.update({
     where: { id },
-    data,
+    data: { status: input.status },
   });
 }
 

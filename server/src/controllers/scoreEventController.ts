@@ -1,10 +1,16 @@
-import type { Request, Response } from "express";
+import type { Request, Response, NextFunction } from "express";
 import {
   createScoreEvent,
   updateScoreEvent,
 } from "../services/scoreEventService.js";
+import { AppError } from "../utils/appError.js";
+import { requireValidUuid } from "../utils/validation.js";
 
-export async function createScoreEventController(req: Request, res: Response) {
+export async function createScoreEventController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   try {
     const result = await createScoreEvent(req.body);
 
@@ -14,33 +20,21 @@ export async function createScoreEventController(req: Request, res: Response) {
       data: result,
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Something went wrong.";
-
-    return res.status(400).json({
-      success: false,
-      message,
-    });
+    next(error);
   }
 }
 
-export async function correctScoreEventController(req: Request, res: Response) {
+export async function correctScoreEventController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   try {
-    const id = req.params.id;
-
-    if (!id || typeof id !== "string") {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid score event ID.",
-      });
-    }
+    const id = requireValidUuid(req.params.id, "id");
     const authUser = res.locals.authUser;
 
     if (!authUser?.userId) {
-      return res.status(401).json({
-        success: false,
-        message: "Authentication required.",
-      });
+      throw new AppError(401, "Authentication required.");
     }
 
     const result = await updateScoreEvent(id, authUser.userId, req.body);
@@ -51,12 +45,6 @@ export async function correctScoreEventController(req: Request, res: Response) {
       data: result,
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Something went wrong.";
-
-    return res.status(400).json({
-      success: false,
-      message,
-    });
+    next(error);
   }
 }

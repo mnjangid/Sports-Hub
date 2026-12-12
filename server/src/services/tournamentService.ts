@@ -2,8 +2,13 @@
 import { prisma } from "../db/prisma.js";
 import type { Prisma } from "../../generated/prisma/client.js";
 
-export async function getAllTournaments() {
+export async function getAllTournaments(universityId: string) {
   return prisma.tournament.findMany({
+    where: {
+      sport: {
+        universityId,
+      },
+    },
     orderBy: {
       createdAt: "desc",
     },
@@ -11,10 +16,13 @@ export async function getAllTournaments() {
 }
 
 
-export async function getTournamentById(id: string) {
-  return prisma.tournament.findUnique({
+export async function getTournamentById(id: string, universityId: string) {
+  return prisma.tournament.findFirst({
     where: {
       id,
+      sport: {
+        universityId,
+      },
     },
     include: {
       sport: true,

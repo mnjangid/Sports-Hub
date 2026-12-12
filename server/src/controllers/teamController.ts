@@ -134,6 +134,7 @@
 import type { Request, Response, NextFunction } from "express";
 import * as teamService from "../services/teamService.js";
 import { AppError } from "../utils/appError.js";
+import { requireValidUuid } from "../utils/validation.js";
 
 function badId(res: Response) {
   res.status(400).json({
@@ -148,11 +149,8 @@ export async function createTeam(
   next: NextFunction,
 ) {
   try {
-    const { tournamentId, name, logoUrl } = req.body;
-
-    if (typeof tournamentId !== "string" || !tournamentId.trim()) {
-      throw new AppError(400, "tournamentId is required");
-    }
+    const tournamentId = requireValidUuid(req.body?.tournamentId, "tournamentId");
+    const { name, logoUrl } = req.body;
 
     if (typeof name !== "string" || !name.trim()) {
       throw new AppError(400, "name is required and should be a non-empty string");
@@ -167,7 +165,7 @@ export async function createTeam(
     }
 
     const team = await teamService.createTeam({
-      tournamentId: tournamentId.trim(),
+      tournamentId,
       name,
       logoUrl,
     });
@@ -185,11 +183,14 @@ export async function listTeams(
   next: NextFunction,
 ) {
   try {
+    const universityId = requireValidUuid(req.query.universityId, "universityId");
     const rawTournamentId = req.query.tournamentId;
     const tournamentId =
-      typeof rawTournamentId === "string" ? rawTournamentId : undefined;
+      rawTournamentId !== undefined
+        ? requireValidUuid(rawTournamentId, "tournamentId")
+        : undefined;
 
-    const teams = await teamService.listTeams(tournamentId);
+    const teams = await teamService.listTeams(universityId, tournamentId);
 
     res.status(200).json({ success: true, data: teams });
   } catch (err) {
@@ -203,14 +204,10 @@ export async function getTeam(
   next: NextFunction,
 ) {
   try {
-    const { id } = req.params;
+    const id = requireValidUuid(req.params.id, "id");
+    const universityId = requireValidUuid(req.query.universityId, "universityId");
 
-    if (typeof id !== "string" || !id.trim()) {
-      badId(res);
-      return;
-    }
-
-    const team = await teamService.getTeam(id);
+    const team = await teamService.getTeam(id, universityId);
 
     res.status(200).json({ success: true, data: team });
   } catch (err) {
@@ -224,12 +221,7 @@ export async function updateTeam(
   next: NextFunction,
 ) {
   try {
-    const { id } = req.params;
-
-    if (typeof id !== "string" || !id.trim()) {
-      badId(res);
-      return;
-    }
+    const id = requireValidUuid(req.params.id, "id");
 
     const { name, logoUrl } = req.body;
 
@@ -259,12 +251,7 @@ export async function deleteTeam(
   next: NextFunction,
 ) {
   try {
-    const { id } = req.params;
-
-    if (typeof id !== "string" || !id.trim()) {
-      badId(res);
-      return;
-    }
+    const id = requireValidUuid(req.params.id, "id");
 
     await teamService.deleteTeam(id);
 

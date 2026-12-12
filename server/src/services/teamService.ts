@@ -67,16 +67,30 @@ export async function createTeam(input: CreateTeamInput) {
   }
 }
 
-export async function listTeams(tournamentId?: string) {
+export async function listTeams(universityId: string, tournamentId?: string) {
   return prisma.team.findMany({
-    ...(tournamentId ? { where: { tournamentId } } : {}),
+    where: {
+      ...(tournamentId ? { tournamentId } : {}),
+      tournament: {
+        sport: {
+          universityId,
+        },
+      },
+    },
     orderBy: { createdAt: "desc" },
   });
 }
 
-export async function getTeam(id: string) {
-  const team = await prisma.team.findUnique({
-    where: { id },
+export async function getTeam(id: string, universityId: string) {
+  const team = await prisma.team.findFirst({
+    where: {
+      id,
+      tournament: {
+        sport: {
+          universityId,
+        },
+      },
+    },
     include: {
       tournament: {
         select: {

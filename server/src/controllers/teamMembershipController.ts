@@ -191,6 +191,7 @@
 import type { Request, Response, NextFunction } from "express";
 import * as teamMembershipService from "../services/teamMembershipService.js";
 import { AppError } from "../utils/appError.js";
+import { requireValidUuid } from "../utils/validation.js";
 
 const TEAM_ROLES = ["MEMBER", "CAPTAIN", "VICE_CAPTAIN"];
 const MEMBERSHIP_STATUSES = ["ACTIVE", "LEFT", "REMOVED"];
@@ -199,21 +200,24 @@ function validateId(id: unknown): id is string {
   return typeof id === "string" && id.trim().length > 0;
 }
 
+function canViewMembershipHistory(res: Response, universityId: string): boolean {
+  const authUser = res.locals.authUser;
+  if (!authUser?.userId || authUser.universityId !== universityId) {
+    return false;
+  }
+  const roles: string[] = Array.isArray(authUser.roles) ? authUser.roles : [];
+  return roles.includes("ADMIN") || roles.includes("COORDINATOR");
+}
+
 export async function addTeamMember(
   req: Request,
   res: Response,
   next: NextFunction,
 ) {
   try {
-    const { teamId, userId, teamRole } = req.body;
-
-    if (!validateId(teamId)) {
-      throw new AppError(400, "teamId is required.");
-    }
-
-    if (!validateId(userId)) {
-      throw new AppError(400, "userId is required.");
-    }
+    const teamId = requireValidUuid(req.body?.teamId, "teamId");
+    const userId = requireValidUuid(req.body?.userId, "userId");
+    const { teamRole } = req.body;
 
     if (teamRole !== undefined && !TEAM_ROLES.includes(teamRole)) {
       throw new AppError(
@@ -223,8 +227,8 @@ export async function addTeamMember(
     }
 
     const membership = await teamMembershipService.addTeamMember({
-      teamId: teamId.trim(),
-      userId: userId.trim(),
+      teamId,
+      userId,
       teamRole,
     });
 
@@ -240,14 +244,19 @@ export async function listTeamMembers(
   next: NextFunction,
 ) {
   try {
+    const universityId = requireValidUuid(req.query.universityId, "universityId");
     const { teamId, userId, tournamentId, status } = req.query;
 
-    if (
-      teamId !== undefined && typeof teamId !== "string" ||
-      userId !== undefined && typeof userId !== "string" ||
-      tournamentId !== undefined && typeof tournamentId !== "string" ||
-      status !== undefined && typeof status !== "string"
-    ) {
+    const validTeamId =
+      teamId !== undefined ? requireValidUuid(teamId, "teamId") : undefined;
+    const validUserId =
+      userId !== undefined ? requireValidUuid(userId, "userId") : undefined;
+    const validTournamentId =
+      tournamentId !== undefined
+        ? requireValidUuid(tournamentId, "tournamentId")
+        : undefined;
+
+    if (status !== undefined && typeof status !== "string") {
       throw new AppError(400, "Invalid query parameter.");
     }
 
@@ -261,14 +270,26 @@ export async function listTeamMembers(
       );
     }
 
+    const requestedStatus = (status as "ACTIVE" | "LEFT" | "REMOVED" | undefined) ?? "ACTIVE";
+
+    if (requestedStatus !== "ACTIVE") {
+      if (!res.locals.authUser?.userId) {
+        throw new AppError(401, "Authentication required to view historical team memberships.");
+      }
+      if (!canViewMembershipHistory(res, universityId)) {
+        throw new AppError(403, "You are not authorized to view historical team memberships.");
+      }
+    }
+
     const memberships = await teamMembershipService.listTeamMembers({
-  ...(teamId !== undefined ? { teamId } : {}),
-  ...(userId !== undefined ? { userId } : {}),
-  ...(tournamentId !== undefined ? { tournamentId } : {}),
-  ...(status !== undefined
-    ? { status: status as "ACTIVE" | "LEFT" | "REMOVED" }
-    : {}),
-});
+      universityId,
+      ...(validTeamId !== undefined ? { teamId: validTeamId } : {}),
+      ...(validUserId !== undefined ? { userId: validUserId } : {}),
+      ...(validTournamentId !== undefined
+        ? { tournamentId: validTournamentId }
+        : {}),
+      status: requestedStatus,
+    });
 
     res.status(200).json({ success: true, data: memberships });
   } catch (error) {
@@ -282,13 +303,15 @@ export async function getTeamMember(
   next: NextFunction,
 ) {
   try {
-    const { id } = req.params;
+    const id = requireValidUuid(req.params.id, "id");
+    const universityId = requireValidUuid(req.query.universityId, "universityId");
+    const includeHistory = canViewMembershipHistory(res, universityId);
 
-    if (!validateId(id)) {
-      throw new AppError(400, "Valid membership id is required.");
-    }
-
-    const membership = await teamMembershipService.getTeamMember(id);
+    const membership = await teamMembershipService.getTeamMember(
+      id,
+      universityId,
+      includeHistory,
+    );
 
     res.status(200).json({ success: true, data: membership });
   } catch (error) {
@@ -302,12 +325,8 @@ export async function updateTeamMember(
   next: NextFunction,
 ) {
   try {
-    const { id } = req.params;
+    const id = requireValidUuid(req.params.id, "id");
     const { teamRole, status } = req.body;
-
-    if (!validateId(id)) {
-      throw new AppError(400, "Valid membership id is required.");
-    }
 
     if (teamRole !== undefined && !TEAM_ROLES.includes(teamRole)) {
       throw new AppError(
@@ -340,11 +359,7 @@ export async function removeTeamMember(
   next: NextFunction,
 ) {
   try {
-    const { id } = req.params;
-
-    if (!validateId(id)) {
-      throw new AppError(400, "Valid membership id is required.");
-    }
+    const id = requireValidUuid(req.params.id, "id");
 
     const membership = await teamMembershipService.removeTeamMember(id);
 

@@ -14,6 +14,30 @@ type RegisterInput = {
 export async function registerUser(input: RegisterInput) {
   const email = input.email.trim().toLowerCase();
 
+  // Verify target university exists and is active.
+  const university = await prisma.university.findUnique({
+    where: { id: input.universityId },
+    select: { id: true, status: true },
+  });
+
+  if (!university) {
+    throw new Error("INVALID_UNIVERSITY");
+  }
+
+  if (university.status !== "ACTIVE") {
+    throw new Error("UNIVERSITY_INACTIVE");
+  }
+
+  // Verify default STUDENT role is configured.
+  const studentRole = await prisma.role.findUnique({
+    where: { name: "STUDENT" },
+    select: { id: true },
+  });
+
+  if (!studentRole) {
+    throw new Error("STUDENT_ROLE_NOT_CONFIGURED");
+  }
+
   // Check whether this email already exists.
   const existingUser = await prisma.user.findUnique({
     where: {
@@ -35,13 +59,13 @@ export async function registerUser(input: RegisterInput) {
         email,
         passwordHash,
         university: {
-          connect: { id: input.universityId },
+          connect: { id: university.id },
         },
         userRoles: {
           create: {
             role: {
               connect: {
-                name: "STUDENT",
+                id: studentRole.id,
               },
             },
           },
@@ -128,6 +152,10 @@ export async function loginUser(input: LoginInput) {
     (userRole) => userRole.role.name,
   );
 
+  if (!user.universityId && !roles.includes("SUPER_ADMIN")) {
+    throw new Error("ACCOUNT_UNIVERSITY_MISSING");
+  }
+
   const token = jwt.sign(
     {
       userId: user.id,
@@ -175,6 +203,10 @@ export async function getCurrentUser(authUser: AuthTokenPayload) {
   const roles = user.userRoles.map(
     (userRole) => userRole.role.name,
   );
+
+  if (!user.universityId && !roles.includes("SUPER_ADMIN")) {
+    throw new Error("USER_NOT_FOUND_OR_INACTIVE");
+  }
 
   return {
     id: user.id,

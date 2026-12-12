@@ -1,6 +1,7 @@
 
 import type { Request, Response, NextFunction } from "express";
 import { assignCoordinatorToSport } from "../services/coordinatorAssignmentService.js";
+import { requireValidUuid } from "../utils/validation.js";
 
 export async function assignCoordinator(
   req: Request,
@@ -9,24 +10,20 @@ export async function assignCoordinator(
 ) {
   try {
     const authUser = res.locals.authUser;
-    const { userId, sportId } = req.body;
-
-    if (
-      typeof userId !== "string" ||
-      !userId.trim() ||
-      typeof sportId !== "string" ||
-      !sportId.trim()
-    ) {
-      res.status(400).json({
+    if (!authUser?.userId || !authUser?.universityId) {
+      res.status(403).json({
         success: false,
-        message: "Valid userId and sportId are required.",
+        message: "A valid university context is required.",
       });
       return;
     }
 
+    const userId = requireValidUuid(req.body?.userId, "userId");
+    const sportId = requireValidUuid(req.body?.sportId, "sportId");
+
     const assignment = await assignCoordinatorToSport({
-      userId: userId.trim(),
-      sportId: sportId.trim(),
+      userId,
+      sportId,
       assignedBy: authUser.userId,
       universityId: authUser.universityId,
     });

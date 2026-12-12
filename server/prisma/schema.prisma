@@ -137,7 +137,7 @@ model University {
 
 model User {
   id              String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  universityId    String     @db.Uuid
+  universityId    String?    @db.Uuid
   fullName        String
   email           String     @unique
   passwordHash    String
@@ -150,7 +150,7 @@ model User {
   createdAt       DateTime   @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime   @updatedAt @db.Timestamptz(3)
 
-  university University @relation(fields: [universityId], references: [id], onDelete: Restrict)
+  university University? @relation(fields: [universityId], references: [id], onDelete: Restrict)
 
   userRoles UserRole[]
 
