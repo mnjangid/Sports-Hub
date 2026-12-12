@@ -1,4 +1,6 @@
 import { prisma } from "../db/prisma.js";
+import { AppError } from "../utils/appError.js";
+import { requireValidUuid } from "../utils/validation.js";
 
 type ExtraType = "WIDE" | "NO_BALL" | "BYE" | "LEG_BYE" | "PENALTY";
 
@@ -156,7 +158,7 @@ function calculateNextBattingPair(
   // Handle a wicket.
   if (dismissedPlayerId) {
     if (!incomingBatterId) {
-      throw new Error("Incoming batter is required.");
+      throw new AppError(400, "Incoming batter is required.");
     }
 
     // On a run out, crossing determines the batters' ends.
@@ -213,45 +215,49 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
     incomingBatterId = null,
   } = input;
 
+  const validInningsId = requireValidUuid(inningsId, "inningsId");
+
   // 1. Basic validation
 
   if (!Number.isInteger(runsOffBat) || runsOffBat < 0) {
-    throw new Error("Runs off bat must be a non-negative integer.");
+    throw new AppError(400, "Runs off bat must be a non-negative integer.");
   }
 
   if (!Number.isInteger(extras) || extras < 0) {
-    throw new Error("Extras must be a non-negative integer.");
+    throw new AppError(400, "Extras must be a non-negative integer.");
   }
 
   // Validate completed runs
   if (!Number.isInteger(completedRuns) || completedRuns < 0) {
-    throw new Error("Completed runs must be a non-negative integer.");
+    throw new AppError(400, "Completed runs must be a non-negative integer.");
   }
 
   if (completedRuns > runsOffBat + extras) {
-    throw new Error("Completed runs cannot exceed total runs scored.");
+    throw new AppError(400, "Completed runs cannot exceed total runs scored.");
   }
 
   if (eventType === "PENALTY_RUNS" && completedRuns !== 0) {
-    throw new Error("Penalty runs cannot have completed runs.");
+    throw new AppError(400, "Penalty runs cannot have completed runs.");
   }
 
   if (typeof battersCrossed !== "boolean") {
-    throw new Error("battersCrossed must be a boolean.");
+    throw new AppError(400, "battersCrossed must be a boolean.");
   }
 
   if (battersCrossed && dismissalType !== "RUN_OUT") {
-    throw new Error(
+    throw new AppError(
+      400,
       "Batters crossed information is only applicable to run outs.",
     );
   }
 
   if (eventType !== "DELIVERY" && eventType !== "PENALTY_RUNS") {
-    throw new Error("Invalid score event type.");
+    throw new AppError(400, "Invalid score event type.");
   }
 
   if (Boolean(dismissedPlayerId) !== Boolean(dismissalType)) {
-    throw new Error(
+    throw new AppError(
+      400,
       "Dismissed player and dismissal type must be provided together.",
     );
   }
@@ -261,26 +267,28 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
   //   }
 
   if (!dismissedPlayerId && incomingBatterId) {
-    throw new Error("Incoming batter cannot be provided without a dismissal.");
+    throw new AppError(400, "Incoming batter cannot be provided without a dismissal.");
   }
 
   // 2. Validate penalty runs
 
   if (eventType === "PENALTY_RUNS") {
     if (extraType !== "PENALTY" || extras <= 0 || runsOffBat !== 0) {
-      throw new Error(
+      throw new AppError(
+        400,
         "Penalty runs require extraType PENALTY, positive extras and zero runs off bat.",
       );
     }
 
     if (strikerId !== null || nonStrikerId !== null || bowlerId !== null) {
-      throw new Error(
+      throw new AppError(
+        400,
         "Penalty run events must not contain striker, non-striker or bowler.",
       );
     }
 
     if (dismissedPlayerId || dismissalType) {
-      throw new Error("Penalty run events cannot record a dismissal.");
+      throw new AppError(400, "Penalty run events cannot record a dismissal.");
     }
   }
 
@@ -288,25 +296,33 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
 
   if (eventType === "DELIVERY") {
     if (!strikerId || !nonStrikerId || !bowlerId) {
-      throw new Error(
+      throw new AppError(
+        400,
         "Striker, non-striker and bowler are required for a delivery.",
       );
     }
 
+    requireValidUuid(strikerId, "strikerId");
+    requireValidUuid(nonStrikerId, "nonStrikerId");
+    requireValidUuid(bowlerId, "bowlerId");
+    if (dismissedPlayerId) requireValidUuid(dismissedPlayerId, "dismissedPlayerId");
+    if (incomingBatterId) requireValidUuid(incomingBatterId, "incomingBatterId");
+
     if (strikerId === nonStrikerId) {
-      throw new Error("Striker and non-striker must be different players.");
+      throw new AppError(400, "Striker and non-striker must be different players.");
     }
 
     if (extraType === "PENALTY") {
-      throw new Error("PENALTY extras must use the PENALTY_RUNS event type.");
+      throw new AppError(400, "PENALTY extras must use the PENALTY_RUNS event type.");
     }
 
     if (extraType === null && extras !== 0) {
-      throw new Error("Extras must be zero when no extra type is specified.");
+      throw new AppError(400, "Extras must be zero when no extra type is specified.");
     }
 
     if (extraType !== null && extras < 1) {
-      throw new Error(
+      throw new AppError(
+        400,
         "Extras must be at least 1 when an extra type is specified.",
       );
     }
@@ -317,13 +333,14 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
         extraType === "LEG_BYE") &&
       runsOffBat !== 0
     ) {
-      throw new Error(
+      throw new AppError(
+        400,
         "Runs off bat must be zero for wide, bye and leg-bye deliveries.",
       );
     }
 
     if (extraType === "NO_BALL" && extras < 1) {
-      throw new Error("A no-ball must include at least 1 extra run.");
+      throw new AppError(400, "A no-ball must include at least 1 extra run.");
     }
 
     //  Validate dismissal according to cricket laws.
@@ -362,7 +379,8 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
       }
 
       if (!allowedDismissals.includes(dismissalType)) {
-        throw new Error(
+        throw new AppError(
+          400,
           `Dismissal type ${dismissalType} is not permitted on this delivery.`,
         );
       }
@@ -374,7 +392,7 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
         dismissalType !== "RUN_OUT" &&
         dismissalType !== "OBSTRUCTING_FIELD"
       ) {
-        throw new Error("This dismissal type can only dismiss the striker.");
+        throw new AppError(400, "This dismissal type can only dismiss the striker.");
       }
     }
   }
@@ -400,12 +418,12 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
     prisma.$transaction(
       async (tx) => {
         const innings = await tx.innings.findUnique({
-          where: { id: inningsId },
+          where: { id: validInningsId },
           include: { match: true },
         });
 
         if (!innings) {
-          throw new Error("Innings not found.");
+          throw new AppError(404, "Innings not found.");
         }
 
         if (
@@ -413,15 +431,15 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
           innings.wickets + 1 < 10 &&
           !incomingBatterId
         ) {
-          throw new Error("Incoming batter is required when a wicket falls.");
+          throw new AppError(400, "Incoming batter is required when a wicket falls.");
         }
 
         if (innings.status !== "IN_PROGRESS") {
-          throw new Error("Innings is not in progress.");
+          throw new AppError(409, "Innings is not in progress.");
         }
 
         if (innings.match.status !== "LIVE") {
-          throw new Error("Match is not live.");
+          throw new AppError(409, "Match is not live.");
         }
 
         const { battingTeamId, bowlingTeamId, match } = innings;
@@ -431,7 +449,7 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
           ![match.teamAId, match.teamBId].includes(battingTeamId) ||
           ![match.teamAId, match.teamBId].includes(bowlingTeamId)
         ) {
-          throw new Error("Invalid batting or bowling teams.");
+          throw new AppError(409, "Invalid batting or bowling teams.");
         }
 
         // 5. Validate player memberships only for deliveries.
@@ -466,7 +484,8 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
                   membership.status === "ACTIVE",
               )
             ) {
-              throw new Error(
+              throw new AppError(
+                400,
                 "Incoming batter must be an active member of the batting team.",
               );
             }
@@ -476,7 +495,8 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
               incomingBatterId &&
               [strikerId, nonStrikerId].includes(incomingBatterId)
             ) {
-              throw new Error(
+              throw new AppError(
+                400,
                 "Incoming batter must be different from the current batters.",
               );
             }
@@ -491,7 +511,8 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
             });
 
             if (previousDismissal) {
-              throw new Error(
+              throw new AppError(
+                409,
                 "This player has already been dismissed in this innings.",
               );
             }
@@ -508,7 +529,8 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
             !isActiveMember(nonStrikerId!, battingTeamId) ||
             !isActiveMember(bowlerId!, bowlingTeamId)
           ) {
-            throw new Error(
+            throw new AppError(
+              400,
               "One or more players are not active members of the correct team.",
             );
           }
@@ -518,7 +540,8 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
             dismissedPlayerId !== strikerId &&
             dismissedPlayerId !== nonStrikerId
           ) {
-            throw new Error(
+            throw new AppError(
+              400,
               "Dismissed player must be the striker or non-striker.",
             );
           }
@@ -557,18 +580,21 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
           },
         });
 
-        const nextBattingPair = calculateNextBattingPair({
-          strikerId: strikerId!,
-          nonStrikerId: nonStrikerId!,
-          completedRuns,
-          isLegalDelivery,
-          totalBallsBefore: innings.totalBalls,
-          dismissedPlayerId: dismissedPlayerId ?? null,
-          dismissalType: dismissalType ?? null,
-          battersCrossed,
-          incomingBatterId: incomingBatterId ?? null,
-          wicketsBefore: innings.wickets,
-        });
+        const nextBattingPair =
+          eventType === "DELIVERY" && strikerId && nonStrikerId
+            ? calculateNextBattingPair({
+                strikerId,
+                nonStrikerId,
+                completedRuns,
+                isLegalDelivery,
+                totalBallsBefore: innings.totalBalls,
+                dismissedPlayerId: dismissedPlayerId ?? null,
+                dismissalType: dismissalType ?? null,
+                battersCrossed,
+                incomingBatterId: incomingBatterId ?? null,
+                wicketsBefore: innings.wickets,
+              })
+            : null;
 
         // 8. Update innings totals in the same transaction.
 
@@ -942,14 +968,18 @@ export async function updateScoreEvent(
   editedBy: string,
   input: UpdateScoreEventInput,
 ) {
+  if (typeof input?.reason !== "string") {
+    throw new AppError(400, "Correction reason is required.");
+  }
+
   const reason = input.reason.trim();
 
   if (!reason) {
-    throw new Error("Correction reason is required.");
+    throw new AppError(400, "Correction reason is required.");
   }
 
   if (reason.length > 500) {
-    throw new Error("Correction reason cannot exceed 500 characters.");
+    throw new AppError(400, "Correction reason cannot exceed 500 characters.");
   }
 
   return withSerializationRetry(() =>
@@ -960,7 +990,7 @@ export async function updateScoreEvent(
         });
 
         if (!existingEvent) {
-          throw new Error("Score event not found.");
+          throw new AppError(404, "Score event not found.");
         }
 
         const innings = await tx.innings.findUnique({
@@ -969,15 +999,15 @@ export async function updateScoreEvent(
         });
 
         if (!innings) {
-          throw new Error("Innings not found.");
+          throw new AppError(404, "Innings not found.");
         }
 
         if (innings.status === "COMPLETED") {
-          throw new Error("Cannot correct a completed innings.");
+          throw new AppError(409, "Cannot correct a completed innings.");
         }
 
         if (innings.match.status !== "LIVE") {
-          throw new Error("Cannot correct scores when the match is not live.");
+          throw new AppError(409, "Cannot correct scores when the match is not live.");
         }
 
         const updatedRunsOffBat =
@@ -989,21 +1019,21 @@ export async function updateScoreEvent(
           !Number.isInteger(updatedRunsOffBat) ||
           updatedRunsOffBat < 0
         ) {
-          throw new Error("Runs off bat must be a non-negative integer.");
+          throw new AppError(400, "Runs off bat must be a non-negative integer.");
         }
 
         if (
           !Number.isInteger(updatedExtras) ||
           updatedExtras < 0
         ) {
-          throw new Error("Extras must be a non-negative integer.");
+          throw new AppError(400, "Extras must be a non-negative integer.");
         }
 
         if (
           existingEvent.completedRuns >
           updatedRunsOffBat + updatedExtras
         ) {
-          throw new Error("Completed runs cannot exceed total runs.");
+          throw new AppError(400, "Completed runs cannot exceed total runs.");
         }
 
         if (existingEvent.eventType === "PENALTY_RUNS") {
@@ -1011,11 +1041,12 @@ export async function updateScoreEvent(
             updatedRunsOffBat !== 0 ||
             updatedExtras <= 0
           ) {
-            throw new Error("Invalid penalty runs correction.");
+            throw new AppError(400, "Invalid penalty runs correction.");
           }
         } else {
           if (existingEvent.extraType === "PENALTY") {
-            throw new Error(
+            throw new AppError(
+              400,
               "Penalty extras are only allowed for penalty-run events.",
             );
           }
@@ -1025,7 +1056,8 @@ export async function updateScoreEvent(
               existingEvent.extraType === "NO_BALL") &&
             updatedExtras < 1
           ) {
-            throw new Error(
+            throw new AppError(
+              400,
               "Wide and no-ball deliveries must have at least one extra run.",
             );
           }
@@ -1036,7 +1068,8 @@ export async function updateScoreEvent(
               existingEvent.extraType === "LEG_BYE") &&
             updatedRunsOffBat !== 0
           ) {
-            throw new Error(
+            throw new AppError(
+              400,
               "Runs off bat must be zero for this extra type.",
             );
           }
@@ -1045,7 +1078,8 @@ export async function updateScoreEvent(
             existingEvent.extraType === null &&
             updatedExtras !== 0
           ) {
-            throw new Error(
+            throw new AppError(
+              400,
               "Extras type is required when extras are recorded.",
             );
           }

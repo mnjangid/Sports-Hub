@@ -7,8 +7,6 @@ import tournamentRoutes from "./routes/tournamentRoutes.js";
 import sportRoutes from "./routes/sportRoutes.js";
 import universityRoutes from "./routes/universityRoutes.js";
 import authRoutes from "./routes/authRoutes.js";
-import { authMiddleware } from "./middlewares/authMiddleware.js";
-import { requireRole } from "./middlewares/roleMiddleware.js";
 import coordinatorAssignmentRoutes from "./routes/coordinatorAssignmentRoutes.js";
 import teamRoutes from "./routes/teamRoutes.js";
 import teamMembershipRoutes from "./routes/teamMembershipRoutes.js";
@@ -52,30 +50,6 @@ app.get("/api/health", async (_req, res) => {
     });
   }
 });
-
-app.get(
-  "/api/test/student",
-  authMiddleware,
-  requireRole("STUDENT"),
-  (_req, res) => {
-    res.status(200).json({
-      success: true,
-      message: "Student access granted",
-    });
-  },
-);
-
-app.get(
-  "/api/test/admin",
-  authMiddleware,
-  requireRole("ADMIN"),
-  (_req, res) => {
-    res.status(200).json({
-      success: true,
-      message: "Admin access granted",
-    });
-  },
-);
 
 app.use((req, res) => {
   res.status(404).json({

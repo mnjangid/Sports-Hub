@@ -208,6 +208,7 @@ import type { Request, Response, NextFunction } from "express";
 import { MatchStatus } from "../../generated/prisma/client.js";
 import * as matchService from "../services/matchService.js";
 import { AppError } from "../utils/appError.js";
+import { requireValidUuid } from "../utils/validation.js";
 
 const MATCH_STATUSES = [
   "SCHEDULED",
@@ -232,22 +233,10 @@ export async function createMatch(
   next: NextFunction,
 ) {
   try {
-    const { tournamentId, teamAId, teamBId, venue, scheduledAt } = req.body;
-
-    if (typeof tournamentId !== "string" || !tournamentId) {
-      res.status(400).json({ success: false, message: "tournamentId is required" });
-      return;
-    }
-
-    if (typeof teamAId !== "string" || !teamAId) {
-      res.status(400).json({ success: false, message: "teamAId is required" });
-      return;
-    }
-
-    if (typeof teamBId !== "string" || !teamBId) {
-      res.status(400).json({ success: false, message: "teamBId is required" });
-      return;
-    }
+    const tournamentId = requireValidUuid(req.body?.tournamentId, "tournamentId");
+    const teamAId = requireValidUuid(req.body?.teamAId, "teamAId");
+    const teamBId = requireValidUuid(req.body?.teamBId, "teamBId");
+    const { venue, scheduledAt } = req.body;
 
     if (teamAId === teamBId) {
       res.status(400).json({
@@ -296,13 +285,17 @@ export async function listMatches(
   next: NextFunction,
 ) {
   try {
+    const universityId = requireValidUuid(req.query.universityId, "universityId");
+
     const tournamentId =
-      typeof req.query.tournamentId === "string"
-        ? req.query.tournamentId
+      req.query.tournamentId !== undefined
+        ? requireValidUuid(req.query.tournamentId, "tournamentId")
         : undefined;
 
     const teamId =
-      typeof req.query.teamId === "string" ? req.query.teamId : undefined;
+      req.query.teamId !== undefined
+        ? requireValidUuid(req.query.teamId, "teamId")
+        : undefined;
 
     const status =
       typeof req.query.status === "string" ? req.query.status : undefined;
@@ -317,6 +310,7 @@ export async function listMatches(
     }
 
     const matches = await matchService.listMatches({
+      universityId,
       ...(tournamentId && { tournamentId }),
       ...(teamId && { teamId }),
       ...(status && { status: status as MatchStatus }),
@@ -334,11 +328,10 @@ export async function getMatch(
   next: NextFunction,
 ) {
   try {
-    const { id } = req.params;
+    const id = requireValidUuid(req.params.id, "id");
+    const universityId = requireValidUuid(req.query.universityId, "universityId");
 
-    if (typeof id !== "string" || !id) return badId(res);
-
-    const match = await matchService.getMatch(id);
+    const match = await matchService.getMatch(id, universityId);
 
     res.status(200).json({ success: true, data: match });
   } catch (err) {
@@ -352,12 +345,15 @@ export async function updateMatch(
   next: NextFunction,
 ) {
   try {
-    const { id } = req.params;
-
-    if (typeof id !== "string" || !id) return badId(res);
+    const id = requireValidUuid(req.params.id, "id");
 
     const { venue, scheduledAt, status, winnerTeamId, resultDescription } =
       req.body;
+
+    const validWinnerTeamId =
+      winnerTeamId !== undefined && winnerTeamId !== null
+        ? requireValidUuid(winnerTeamId, "winnerTeamId")
+        : winnerTeamId;
 
     if (status !== undefined && !MATCH_STATUSES.includes(status)) {
       res.status(400).json({
@@ -412,7 +408,7 @@ export async function updateMatch(
         scheduledAt: parsedScheduledAt,
       }),
       ...(status !== undefined && { status: status as MatchStatus }),
-      ...(winnerTeamId !== undefined && { winnerTeamId }),
+      ...(validWinnerTeamId !== undefined && { winnerTeamId: validWinnerTeamId }),
       ...(resultDescription !== undefined && { resultDescription }),
     });
 
@@ -428,9 +424,7 @@ export async function deleteMatch(
   next: NextFunction,
 ) {
   try {
-    const { id } = req.params;
-
-    if (typeof id !== "string" || !id) return badId(res);
+    const id = requireValidUuid(req.params.id, "id");
 
     await matchService.deleteMatch(id);
 

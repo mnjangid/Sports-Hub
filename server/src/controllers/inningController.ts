@@ -170,6 +170,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { Prisma, InningsStatus } from "../../generated/prisma/client.js";
 import * as inningsService from "../services/inningService.js";
+import { requireValidUuid } from "../utils/validation.js";
 
 const INNINGS_STATUSES = [
   "NOT_STARTED",
@@ -192,22 +193,10 @@ export async function createInnings(
   next: NextFunction,
 ) {
   try {
-    const { matchId, inningsNumber, battingTeamId, bowlingTeamId } = req.body;
-
-    if (typeof matchId !== "string" || !matchId) {
-      res.status(400).json({ success: false, message: "matchId is required" });
-      return;
-    }
-
-    if (typeof battingTeamId !== "string" || !battingTeamId) {
-      res.status(400).json({ success: false, message: "battingTeamId is required" });
-      return;
-    }
-
-    if (typeof bowlingTeamId !== "string" || !bowlingTeamId) {
-      res.status(400).json({ success: false, message: "bowlingTeamId is required" });
-      return;
-    }
+    const matchId = requireValidUuid(req.body?.matchId, "matchId");
+    const battingTeamId = requireValidUuid(req.body?.battingTeamId, "battingTeamId");
+    const bowlingTeamId = requireValidUuid(req.body?.bowlingTeamId, "bowlingTeamId");
+    const { inningsNumber } = req.body;
 
     if (
       typeof inningsNumber !== "number" ||
@@ -259,8 +248,12 @@ export async function listInnings(
   next: NextFunction,
 ) {
   try {
+    const universityId = requireValidUuid(req.query.universityId, "universityId");
+
     const matchId =
-      typeof req.query.matchId === "string" ? req.query.matchId : undefined;
+      req.query.matchId !== undefined
+        ? requireValidUuid(req.query.matchId, "matchId")
+        : undefined;
 
     const status =
       typeof req.query.status === "string" ? req.query.status : undefined;
@@ -275,6 +268,7 @@ export async function listInnings(
     }
 
     const innings = await inningsService.listInnings({
+      universityId,
       ...(matchId && { matchId }),
       ...(status && { status: status as InningsStatus }),
     });
@@ -291,11 +285,10 @@ export async function getInnings(
   next: NextFunction,
 ) {
   try {
-    const { id } = req.params;
+    const id = requireValidUuid(req.params.id, "id");
+    const universityId = requireValidUuid(req.query.universityId, "universityId");
 
-    if (typeof id !== "string" || !id) return badId(res);
-
-    const innings = await inningsService.getInnings(id);
+    const innings = await inningsService.getInnings(id, universityId);
 
     res.status(200).json({ success: true, data: innings });
   } catch (err) {
@@ -309,59 +302,34 @@ export async function updateInnings(
   next: NextFunction,
 ) {
   try {
-    const { id } = req.params;
-
-    if (typeof id !== "string" || !id) return badId(res);
+    const id = requireValidUuid(req.params.id, "id");
 
     const { totalRuns, wickets, totalBalls, status } = req.body;
 
     if (
-      totalRuns !== undefined &&
-      (!Number.isInteger(totalRuns) || totalRuns < 0)
+      totalRuns !== undefined ||
+      wickets !== undefined ||
+      totalBalls !== undefined
     ) {
-      res.status(400).json({
-        success: false,
-        message: "totalRuns must be a non-negative integer",
-      });
-      return;
-    }
-
-    if (
-      wickets !== undefined &&
-      (!Number.isInteger(wickets) || wickets < 0 || wickets > 10)
-    ) {
-      res.status(400).json({
-        success: false,
-        message: "wickets must be an integer between 0 and 10",
-      });
-      return;
-    }
-
-    if (
-      totalBalls !== undefined &&
-      (!Number.isInteger(totalBalls) || totalBalls < 0)
-    ) {
-      res.status(400).json({
-        success: false,
-        message: "totalBalls must be a non-negative integer",
-      });
-      return;
-    }
-
-    if (status !== undefined && !INNINGS_STATUSES.includes(status)) {
       res.status(400).json({
         success: false,
         message:
-          "status must be NOT_STARTED, IN_PROGRESS, COMPLETED or DECLARED",
+          "totalRuns, wickets, and totalBalls are derived from score events and cannot be modified directly",
+      });
+      return;
+    }
+
+    if (status === undefined || !INNINGS_STATUSES.includes(status)) {
+      res.status(400).json({
+        success: false,
+        message:
+          "status is required and must be NOT_STARTED, IN_PROGRESS, COMPLETED or DECLARED",
       });
       return;
     }
 
     const innings = await inningsService.updateInnings(id, {
-      ...(totalRuns !== undefined && { totalRuns }),
-      ...(wickets !== undefined && { wickets }),
-      ...(totalBalls !== undefined && { totalBalls }),
-      ...(status !== undefined && { status: status as InningsStatus }),
+      status: status as InningsStatus,
     });
 
     res.status(200).json({ success: true, data: innings });
@@ -376,9 +344,7 @@ export async function deleteInnings(
   next: NextFunction,
 ) {
   try {
-    const { id } = req.params;
-
-    if (typeof id !== "string" || !id) return badId(res);
+    const id = requireValidUuid(req.params.id, "id");
 
     await inningsService.deleteInnings(id);
 

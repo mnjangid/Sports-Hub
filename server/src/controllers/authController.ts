@@ -4,6 +4,7 @@ import {
   loginUser,
   getCurrentUser,
 } from "../services/authService.js";
+import { isValidUuid } from "../utils/validation.js";
 
 function isValidEmail(email: string): boolean {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
@@ -25,8 +26,7 @@ export async function register(
       !isValidEmail(email.trim()) ||
       typeof password !== "string" ||
       password.length < 8 ||
-      typeof universityId !== "string" ||
-      !universityId.trim()
+      !isValidUuid(universityId)
     ) {
       res.status(400).json({
         success: false,
@@ -63,6 +63,13 @@ export async function register(
       res.status(400).json({
         success: false,
         message: "The specified university does not exist.",
+      });
+      return;
+    }
+    if (error instanceof Error && error.message === "UNIVERSITY_INACTIVE") {
+      res.status(400).json({
+        success: false,
+        message: "The specified university is not active.",
       });
       return;
     }
@@ -108,6 +115,14 @@ export async function login(req: Request, res: Response, next: NextFunction) {
       res.status(403).json({
         success: false,
         message: "This account is inactive.",
+      });
+      return;
+    }
+
+    if (error instanceof Error && error.message === "ACCOUNT_UNIVERSITY_MISSING") {
+      res.status(403).json({
+        success: false,
+        message: "User account is missing a university assignment.",
       });
       return;
     }

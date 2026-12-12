@@ -79,7 +79,7 @@ export async function addTeamMember(input: AddTeamMemberInput) {
     throw new AppError(400, "This user account is not active.");
   }
 
-  if (user.universityId !== team.tournament.sport.universityId) {
+  if (!user.universityId || user.universityId !== team.tournament.sport.universityId) {
     throw new AppError(
       403,
       "User and team must belong to the same university.",
@@ -138,17 +138,26 @@ export async function addTeamMember(input: AddTeamMemberInput) {
 }
 
 export async function listTeamMembers(filters: {
+  universityId: string;
   teamId?: string;
   userId?: string;
   tournamentId?: string;
   status?: MembershipStatus;
 }) {
-  const where: Prisma.TeamMembershipWhereInput = {};
+  const where: Prisma.TeamMembershipWhereInput = {
+    status: filters.status ?? "ACTIVE",
+    team: {
+      tournament: {
+        sport: {
+          universityId: filters.universityId,
+        },
+      },
+    },
+  };
 
   if (filters.teamId) where.teamId = filters.teamId;
   if (filters.userId) where.userId = filters.userId;
   if (filters.tournamentId) where.tournamentId = filters.tournamentId;
-  if (filters.status) where.status = filters.status;
 
   return prisma.teamMembership.findMany({
     where,
@@ -164,9 +173,23 @@ export async function listTeamMembers(filters: {
   });
 }
 
-export async function getTeamMember(id: string) {
-  const membership = await prisma.teamMembership.findUnique({
-    where: { id },
+export async function getTeamMember(
+  id: string,
+  universityId: string,
+  includeHistory = false,
+) {
+  const membership = await prisma.teamMembership.findFirst({
+    where: {
+      id,
+      ...(includeHistory ? {} : { status: "ACTIVE" }),
+      team: {
+        tournament: {
+          sport: {
+            universityId,
+          },
+        },
+      },
+    },
     include: {
       team: {
         select: { id: true, name: true },

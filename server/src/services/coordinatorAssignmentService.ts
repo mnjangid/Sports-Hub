@@ -1,4 +1,5 @@
 
+import { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../db/prisma.js";
 
 type AssignCoordinatorInput = {
@@ -79,13 +80,23 @@ export async function assignCoordinatorToSport(
     });
 
     // 5. Create the assignment while retaining its audit information.
-    return tx.coordinatorAssignment.create({
-      data: {
-        userId: input.userId,
-        sportId: input.sportId,
-        assignedBy: input.assignedBy,
-        status: "ACTIVE",
-      },
-    });
+    try {
+      return await tx.coordinatorAssignment.create({
+        data: {
+          userId: input.userId,
+          sportId: input.sportId,
+          assignedBy: input.assignedBy,
+          status: "ACTIVE",
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      ) {
+        throw new Error("ACTIVE_ASSIGNMENT_ALREADY_EXISTS");
+      }
+      throw error;
+    }
   });
 }

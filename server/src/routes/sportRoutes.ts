@@ -10,25 +10,25 @@ const router = Router();
 router.get("/", sportController.listSports);
 router.get("/:id", sportController.getSport);
 
-// Admin-only endpoints.
+// Admin (own university) / Super-admin endpoints.
 router.post(
   "/",
   authMiddleware,
-  requireRole("ADMIN"),
+  requireRole("ADMIN", "SUPER_ADMIN"),
   sportController.createSport,
 );
 
 router.patch(
   "/:id",
   authMiddleware,
-  requireRole("ADMIN"),
+  requireRole("ADMIN", "SUPER_ADMIN"),
   sportController.updateSport,
 );
 
 router.delete(
   "/:id",
   authMiddleware,
-  requireRole("ADMIN"),
+  requireRole("ADMIN", "SUPER_ADMIN"),
   sportController.deactivateSport,
 );
 

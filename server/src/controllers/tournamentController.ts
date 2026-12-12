@@ -5,14 +5,16 @@ import {
   createTournament,
 } from "../services/tournamentService.js";
 import { TournamentFormat } from "../../generated/prisma/client.js";
+import { requireValidUuid } from "../utils/validation.js";
 
 export async function getTournaments(
-  _req: Request,
+  req: Request,
   res: Response,
   next: NextFunction,
 ) {
   try {
-    const tournaments = await getAllTournaments();
+    const universityId = requireValidUuid(req.query.universityId, "universityId");
+    const tournaments = await getAllTournaments(universityId);
 
     res.status(200).json({
       success: true,
@@ -30,17 +32,10 @@ export async function getTournamentByIdController(
   next: NextFunction,
 ) {
   try {
-    const id = req.params.id;
+    const id = requireValidUuid(req.params.id, "id");
+    const universityId = requireValidUuid(req.query.universityId, "universityId");
 
-    if (typeof id !== "string") {
-      res.status(400).json({
-        success: false,
-        message: "Invalid tournament ID",
-      });
-      return;
-    }
-
-    const tournament = await getTournamentById(id);
+    const tournament = await getTournamentById(id, universityId);
 
     if (!tournament) {
       res.status(404).json({
@@ -69,17 +64,12 @@ export async function createTournamentController(
       name,
       description,
       sportId,
-      createdBy,
       format,
       startDate,
       endDate,
     } = req.body;
 
-    if (
-      typeof name !== "string" ||
-      !name.trim() ||
-      typeof sportId !== "string"
-    ) {
+    if (typeof name !== "string" || !name.trim()) {
       res.status(400).json({
         success: false,
         message: "name and sportId are required",
@@ -87,28 +77,73 @@ export async function createTournamentController(
       return;
     }
 
+    const validSportId = requireValidUuid(sportId, "sportId");
+
+    if (description !== undefined && typeof description !== "string") {
+      res.status(400).json({
+        success: false,
+        message: "description must be a string",
+      });
+      return;
+    }
+
+    if (
+      format !== undefined &&
+      (typeof format !== "string" ||
+        !Object.values(TournamentFormat).includes(
+          format as (typeof TournamentFormat)[keyof typeof TournamentFormat],
+        ))
+    ) {
+      res.status(400).json({
+        success: false,
+        message: "Invalid tournament format",
+      });
+      return;
+    }
+
+    let parsedStartDate: Date | undefined;
+    if (startDate !== undefined) {
+      if (typeof startDate !== "string" || Number.isNaN(Date.parse(startDate))) {
+        res.status(400).json({
+          success: false,
+          message: "startDate must be a valid date string",
+        });
+        return;
+      }
+      parsedStartDate = new Date(startDate);
+    }
+
+    let parsedEndDate: Date | undefined;
+    if (endDate !== undefined) {
+      if (typeof endDate !== "string" || Number.isNaN(Date.parse(endDate))) {
+        res.status(400).json({
+          success: false,
+          message: "endDate must be a valid date string",
+        });
+        return;
+      }
+      parsedEndDate = new Date(endDate);
+    }
+
+    if (parsedStartDate && parsedEndDate && parsedEndDate < parsedStartDate) {
+      res.status(400).json({
+        success: false,
+        message: "endDate cannot be earlier than startDate",
+      });
+      return;
+    }
+
     const tournament = await createTournament({
       name: name.trim(),
-      sportId,
+      sportId: validSportId,
       createdBy: res.locals.authUser.userId,
-      ...(typeof description === "string" && {
-        description,
-      }),
-      ...(typeof format === "string" &&
-        Object.values(TournamentFormat).includes(
+      ...(description !== undefined && { description }),
+      ...(format !== undefined && {
+        format:
           format as (typeof TournamentFormat)[keyof typeof TournamentFormat],
-        ) && {
-          format:
-            format as (typeof TournamentFormat)[keyof typeof TournamentFormat],
-        }),
-      ...(typeof startDate === "string" &&
-        !Number.isNaN(Date.parse(startDate)) && {
-          startDate: new Date(startDate),
-        }),
-      ...(typeof endDate === "string" &&
-        !Number.isNaN(Date.parse(endDate)) && {
-          endDate: new Date(endDate),
-        }),
+      }),
+      ...(parsedStartDate !== undefined && { startDate: parsedStartDate }),
+      ...(parsedEndDate !== undefined && { endDate: parsedEndDate }),
     });
 
     res.status(201).json({
