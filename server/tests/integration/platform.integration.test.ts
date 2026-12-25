@@ -575,48 +575,49 @@ test("2. Populated two-university tenant isolation, RBAC, CoordinatorAssignment 
   const coordBToken = await loginUser("coord.b@partner.edu");
 
   // Populate Tournaments, Teams, Memberships, Matches, Innings in BOTH Univ A and Univ B
-  const tournAId = (
-    await request("POST", "/api/tournaments", {
-      token: adminAToken,
-      body: { name: "MBM Cricket Cup", sportId: cricketAId },
-    })
-  ).json.data.id as string;
-  const tournBId = (
-    await request("POST", "/api/tournaments", {
-      token: adminBToken,
-      body: { name: "Partner Cricket Cup", sportId: cricketBId },
-    })
-  ).json.data.id as string;
+  const tournARes = await request("POST", "/api/tournaments", {
+    token: adminAToken,
+    body: { name: "MBM Cricket Cup", sportId: cricketAId },
+  });
+  const tournAId = tournARes.json.data.id as string;
+  const tournSportAId = tournARes.json.data.tournamentSports[0].id as string;
+
+  const tournBRes = await request("POST", "/api/tournaments", {
+    token: adminBToken,
+    body: { name: "Partner Cricket Cup", sportId: cricketBId },
+  });
+  const tournBId = tournBRes.json.data.id as string;
+  const tournSportBId = tournBRes.json.data.tournamentSports[0].id as string;
 
   const teamA1Id = (
     await request("POST", "/api/teams", {
       token: coordAToken,
-      body: { tournamentId: tournAId, name: "MBM Alpha" },
+      body: { tournamentId: tournAId, tournamentSportId: tournSportAId, name: "MBM Alpha" },
     })
   ).json.data.id as string;
   const teamA2Id = (
     await request("POST", "/api/teams", {
       token: coordAToken,
-      body: { tournamentId: tournAId, name: "MBM Beta" },
+      body: { tournamentId: tournAId, tournamentSportId: tournSportAId, name: "MBM Beta" },
     })
   ).json.data.id as string;
   const teamA3Id = (
     await request("POST", "/api/teams", {
       token: coordAToken,
-      body: { tournamentId: tournAId, name: "MBM Gamma" },
+      body: { tournamentId: tournAId, tournamentSportId: tournSportAId, name: "MBM Gamma" },
     })
   ).json.data.id as string;
 
   const teamB1Id = (
     await request("POST", "/api/teams", {
       token: coordBToken,
-      body: { tournamentId: tournBId, name: "Partner Titans" },
+      body: { tournamentId: tournBId, tournamentSportId: tournSportBId, name: "Partner Titans" },
     })
   ).json.data.id as string;
   const teamB2Id = (
     await request("POST", "/api/teams", {
       token: coordBToken,
-      body: { tournamentId: tournBId, name: "Partner Knights" },
+      body: { tournamentId: tournBId, tournamentSportId: tournSportBId, name: "Partner Knights" },
     })
   ).json.data.id as string;
 
@@ -653,7 +654,7 @@ test("2. Populated two-university tenant isolation, RBAC, CoordinatorAssignment 
   const matchAId = (
     await request("POST", "/api/matches", {
       token: coordAToken,
-      body: { tournamentId: tournAId, teamAId: teamA1Id, teamBId: teamA2Id },
+      body: { tournamentId: tournAId, tournamentSportId: tournSportAId, teamAId: teamA1Id, teamBId: teamA2Id },
     })
   ).json.data.id as string;
   await request("PATCH", `/api/matches/${matchAId}`, {
@@ -679,7 +680,7 @@ test("2. Populated two-university tenant isolation, RBAC, CoordinatorAssignment 
   const matchBId = (
     await request("POST", "/api/matches", {
       token: coordBToken,
-      body: { tournamentId: tournBId, teamAId: teamB1Id, teamBId: teamB2Id },
+      body: { tournamentId: tournBId, tournamentSportId: tournSportBId, teamAId: teamB1Id, teamBId: teamB2Id },
     })
   ).json.data.id as string;
   await request("PATCH", `/api/matches/${matchBId}`, {
@@ -973,6 +974,7 @@ test("2. Populated two-university tenant isolation, RBAC, CoordinatorAssignment 
     prisma.match.create({
       data: {
         tournamentId: tournAId,
+        tournamentSportId: tournSportAId,
         teamAId: teamA1Id,
         teamBId: teamA1Id,
       },
@@ -983,6 +985,7 @@ test("2. Populated two-university tenant isolation, RBAC, CoordinatorAssignment 
     prisma.match.create({
       data: {
         tournamentId: tournAId,
+        tournamentSportId: tournSportAId,
         teamAId: teamA1Id,
         teamBId: teamA2Id,
         winnerTeamId: teamA3Id,
@@ -994,11 +997,12 @@ test("2. Populated two-university tenant isolation, RBAC, CoordinatorAssignment 
     prisma.match.create({
       data: {
         tournamentId: tournAId,
+        tournamentSportId: tournSportAId,
         teamAId: teamA1Id,
         teamBId: teamB1Id,
       },
     }),
-  ); // Composite FK Match_teamBId_tournamentId_fkey
+  ); // Composite FK Match_teamBId_tournamentSportId_fkey
 
   await assert.rejects(
     prisma.innings.create({
@@ -1059,18 +1063,20 @@ test("2. Populated two-university tenant isolation, RBAC, CoordinatorAssignment 
       data: {
         teamId: teamA2Id,
         tournamentId: tournAId,
+        tournamentSportId: tournSportAId,
         userId: playerA2Id,
         teamRole: "MEMBER",
         status: "ACTIVE",
       },
     }),
-  ); // TeamMembership_one_active_team_per_tournament
+  ); // TeamMembership_one_active_team_per_tournament_sport
 
   await assert.rejects(
     prisma.teamMembership.create({
       data: {
         teamId: teamA2Id,
         tournamentId: tournAId,
+        tournamentSportId: tournSportAId,
         userId: playerA1Id,
         teamRole: "CAPTAIN",
         status: "ACTIVE",
@@ -1097,4 +1103,291 @@ test("2. Populated two-university tenant isolation, RBAC, CoordinatorAssignment 
     token: superToken,
   });
   assert.equal(deletedSuper.status, 401);
+});
+
+test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport membership, match sport isolation, and cricket-only innings", async () => {
+  // Setup an isolated university with ADMIN, Cricket, Football, and students
+  const univ = await prisma.university.create({
+    data: { name: "MultiSport Verification University" },
+  });
+  const adminRole = await prisma.role.findUniqueOrThrow({
+    where: { name: "ADMIN" },
+  });
+
+  const adminUser = await prisma.user.create({
+    data: {
+      universityId: univ.id,
+      fullName: "MS Admin",
+      email: "ms.admin@verify.edu",
+      passwordHash: await bcrypt.hash("AdminPass123!", 10),
+    },
+  });
+  await prisma.userRole.create({
+    data: { userId: adminUser.id, roleId: adminRole.id },
+  });
+
+  const loginRes = await request("POST", "/api/auth/login", {
+    body: { email: "ms.admin@verify.edu", password: "AdminPass123!" },
+  });
+  assert.equal(loginRes.status, 200);
+  const adminToken = loginRes.json.data.token as string;
+
+  const cricketSport = await prisma.sport.create({
+    data: { universityId: univ.id, name: "Cricket" },
+  });
+  const footballSport = await prisma.sport.create({
+    data: { universityId: univ.id, name: "Football" },
+  });
+
+  const studentReg1 = await request("POST", "/api/auth/register", {
+    body: {
+      fullName: "Multi Sport Player",
+      email: "ms.player1@verify.edu",
+      password: "Password123!",
+      universityId: univ.id,
+    },
+  });
+  assert.equal(studentReg1.status, 201);
+  const player1Id = studentReg1.json.data.user.id as string;
+
+  const studentReg2 = await request("POST", "/api/auth/register", {
+    body: {
+      fullName: "Partner Player",
+      email: "ms.player2@verify.edu",
+      password: "Password123!",
+      universityId: univ.id,
+    },
+  });
+  assert.equal(studentReg2.status, 201);
+  const player2Id = studentReg2.json.data.user.id as string;
+
+  const studentReg3 = await request("POST", "/api/auth/register", {
+    body: {
+      fullName: "Bowler Player",
+      email: "ms.player3@verify.edu",
+      password: "Password123!",
+      universityId: univ.id,
+    },
+  });
+  assert.equal(studentReg3.status, 201);
+  const player3Id = studentReg3.json.data.user.id as string;
+
+  // A. Multi-sport tournament creation
+  const festRes = await request("POST", "/api/tournaments", {
+    token: adminToken,
+    body: {
+      name: "Annual Sports Fest",
+      sportIds: [cricketSport.id, footballSport.id],
+    },
+  });
+  assert.equal(festRes.status, 201);
+  const festId = festRes.json.data.id as string;
+  const tournamentSports = festRes.json.data.tournamentSports as Array<{
+    id: string;
+    tournamentId: string;
+    universityId: string;
+    sportId: string;
+    sport: { id: string; name: string };
+  }>;
+  assert.equal(tournamentSports.length, 2);
+  const tsCricket = tournamentSports.find((ts) => ts.sportId === cricketSport.id)!;
+  const tsFootball = tournamentSports.find((ts) => ts.sportId === footballSport.id)!;
+  assert.ok(tsCricket);
+  assert.ok(tsFootball);
+  assert.equal(tsCricket.tournamentId, festId);
+  assert.equal(tsCricket.universityId, univ.id);
+  assert.equal(tsFootball.tournamentId, festId);
+  assert.equal(tsFootball.universityId, univ.id);
+
+  // B. Team creation & per-TournamentSport name uniqueness
+  const cTeam1Res = await request("POST", "/api/teams", {
+    token: adminToken,
+    body: { tournamentId: festId, tournamentSportId: tsCricket.id, name: "Lions" },
+  });
+  assert.equal(cTeam1Res.status, 201);
+  const cTeam1Id = cTeam1Res.json.data.id as string;
+
+  const cTeam2Res = await request("POST", "/api/teams", {
+    token: adminToken,
+    body: { tournamentId: festId, tournamentSportId: tsCricket.id, name: "Tigers" },
+  });
+  assert.equal(cTeam2Res.status, 201);
+  const cTeam2Id = cTeam2Res.json.data.id as string;
+
+  const dupCricketTeamRes = await request("POST", "/api/teams", {
+    token: adminToken,
+    body: { tournamentId: festId, tournamentSportId: tsCricket.id, name: "Lions" },
+  });
+  assert.equal(dupCricketTeamRes.status, 409);
+
+  // Same team name "Lions" allowed in Football TournamentSport
+  const fTeam1Res = await request("POST", "/api/teams", {
+    token: adminToken,
+    body: { tournamentId: festId, tournamentSportId: tsFootball.id, name: "Lions" },
+  });
+  assert.equal(fTeam1Res.status, 201);
+  const fTeam1Id = fTeam1Res.json.data.id as string;
+
+  const fTeam2Res = await request("POST", "/api/teams", {
+    token: adminToken,
+    body: { tournamentId: festId, tournamentSportId: tsFootball.id, name: "Wolves" },
+  });
+  assert.equal(fTeam2Res.status, 201);
+  const fTeam2Id = fTeam2Res.json.data.id as string;
+
+  // C. Team membership rules
+  // 1. Student joins Cricket Lions
+  const memCricket1Res = await request("POST", "/api/team-memberships", {
+    token: adminToken,
+    body: { teamId: cTeam1Id, userId: player1Id, teamRole: "MEMBER" },
+  });
+  assert.equal(memCricket1Res.status, 201);
+  const memCricket1Id = memCricket1Res.json.data.id as string;
+
+  // 2. Same student joins Football Lions in the same tournament
+  const memFootballRes = await request("POST", "/api/team-memberships", {
+    token: adminToken,
+    body: { teamId: fTeam1Id, userId: player1Id, teamRole: "MEMBER" },
+  });
+  assert.equal(memFootballRes.status, 201);
+
+  // 3. Same student cannot join a second active Cricket team (Tigers)
+  const dupCricketMemRes = await request("POST", "/api/team-memberships", {
+    token: adminToken,
+    body: { teamId: cTeam2Id, userId: player1Id, teamRole: "MEMBER" },
+  });
+  assert.equal(dupCricketMemRes.status, 409);
+
+  // 4. Student leaves Cricket Lions and joins Cricket Tigers
+  const leaveRes = await request("PATCH", `/api/team-memberships/${memCricket1Id}`, {
+    token: adminToken,
+    body: { status: "LEFT" },
+  });
+  assert.equal(leaveRes.status, 200);
+
+  const rejoinCricketRes = await request("POST", "/api/team-memberships", {
+    token: adminToken,
+    body: { teamId: cTeam2Id, userId: player1Id, teamRole: "MEMBER" },
+  });
+  assert.equal(rejoinCricketRes.status, 201);
+
+  // 5. Historical LEFT membership is preserved
+  const leftHistoryRes = await request(
+    "GET",
+    `/api/team-memberships?universityId=${univ.id}&userId=${player1Id}&status=LEFT`,
+    { token: adminToken },
+  );
+  assert.equal(leftHistoryRes.status, 200);
+  assert.equal(
+    (leftHistoryRes.json.data as Array<{ id: string }>).some(
+      (m) => m.id === memCricket1Id,
+    ),
+    true,
+  );
+
+  // Add teammates for Cricket scoring check
+  await request("POST", "/api/team-memberships", {
+    token: adminToken,
+    body: { teamId: cTeam2Id, userId: player2Id, teamRole: "CAPTAIN" },
+  });
+  await request("POST", "/api/team-memberships", {
+    token: adminToken,
+    body: { teamId: cTeam1Id, userId: player3Id, teamRole: "CAPTAIN" },
+  });
+
+  // D. Match creation & sport isolation
+  const cricketMatchRes = await request("POST", "/api/matches", {
+    token: adminToken,
+    body: {
+      tournamentId: festId,
+      tournamentSportId: tsCricket.id,
+      teamAId: cTeam2Id,
+      teamBId: cTeam1Id,
+    },
+  });
+  assert.equal(cricketMatchRes.status, 201);
+  const cricketMatchId = cricketMatchRes.json.data.id as string;
+
+  const footballMatchRes = await request("POST", "/api/matches", {
+    token: adminToken,
+    body: {
+      tournamentId: festId,
+      tournamentSportId: tsFootball.id,
+      teamAId: fTeam1Id,
+      teamBId: fTeam2Id,
+    },
+  });
+  assert.equal(footballMatchRes.status, 201);
+  const footballMatchId = footballMatchRes.json.data.id as string;
+
+  // Cross-sport match rejected
+  const crossSportMatchRes = await request("POST", "/api/matches", {
+    token: adminToken,
+    body: {
+      tournamentId: festId,
+      tournamentSportId: tsCricket.id,
+      teamAId: cTeam1Id,
+      teamBId: fTeam1Id,
+    },
+  });
+  assert.equal(crossSportMatchRes.status, 400);
+
+  // Football teams under Cricket TournamentSport rejected
+  const wrongTsMatchRes = await request("POST", "/api/matches", {
+    token: adminToken,
+    body: {
+      tournamentId: festId,
+      tournamentSportId: tsCricket.id,
+      teamAId: fTeam1Id,
+      teamBId: fTeam2Id,
+    },
+  });
+  assert.equal(wrongTsMatchRes.status, 400);
+
+  // E. Cricket compatibility: innings allowed for Cricket, rejected for Football
+  const footballInningsRes = await request("POST", "/api/innings", {
+    token: adminToken,
+    body: {
+      matchId: footballMatchId,
+      inningsNumber: 1,
+      battingTeamId: fTeam1Id,
+      bowlingTeamId: fTeam2Id,
+    },
+  });
+  assert.equal(footballInningsRes.status, 400);
+
+  const cricketInningsRes = await request("POST", "/api/innings", {
+    token: adminToken,
+    body: {
+      matchId: cricketMatchId,
+      inningsNumber: 1,
+      battingTeamId: cTeam2Id,
+      bowlingTeamId: cTeam1Id,
+    },
+  });
+  assert.equal(cricketInningsRes.status, 201);
+  const cricketInningsId = cricketInningsRes.json.data.id as string;
+
+  await request("PATCH", `/api/matches/${cricketMatchId}`, {
+    token: adminToken,
+    body: { status: "LIVE" },
+  });
+  await request("PATCH", `/api/innings/${cricketInningsId}`, {
+    token: adminToken,
+    body: { status: "IN_PROGRESS" },
+  });
+
+  const scoreRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: cricketInningsId,
+      strikerId: player1Id,
+      nonStrikerId: player2Id,
+      bowlerId: player3Id,
+      runsOffBat: 4,
+      extras: 0,
+      completedRuns: 4,
+    },
+  });
+  assert.equal(scoreRes.status, 201);
 });

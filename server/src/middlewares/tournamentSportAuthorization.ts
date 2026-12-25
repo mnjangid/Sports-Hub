@@ -55,12 +55,10 @@ export function requireTournamentSportAccess(options: AuthorizationOptions) {
         const team = await prisma.team.findUnique({
           where: { id },
           select: {
-            tournament: {
+            tournamentSport: {
               select: {
                 sportId: true,
-                sport: {
-                  select: { universityId: true },
-                },
+                universityId: true,
               },
             },
           },
@@ -74,22 +72,16 @@ export function requireTournamentSportAccess(options: AuthorizationOptions) {
           return;
         }
 
-        sportId = team.tournament.sportId;
-        universityId = team.tournament.sport.universityId;
+        sportId = team.tournamentSport.sportId;
+        universityId = team.tournamentSport.universityId;
       } else if (options.resource === "membership") {
         const membership = await prisma.teamMembership.findUnique({
           where: { id },
           select: {
-            team: {
+            tournamentSport: {
               select: {
-                tournament: {
-                  select: {
-                    sportId: true,
-                    sport: {
-                      select: { universityId: true },
-                    },
-                  },
-                },
+                sportId: true,
+                universityId: true,
               },
             },
           },
@@ -103,17 +95,19 @@ export function requireTournamentSportAccess(options: AuthorizationOptions) {
           return;
         }
 
-        sportId = membership.team.tournament.sportId;
-        universityId = membership.team.tournament.sport.universityId;
+        sportId = membership.tournamentSport.sportId;
+        universityId = membership.tournamentSport.universityId;
       } else if (options.resource === "match") {
         // New match logic
         if (source === "body" && fieldName === "tournamentId") {
           const tournament = await prisma.tournament.findUnique({
             where: { id },
             select: {
+              universityId: true,
               sportId: true,
-              sport: {
-                select: { universityId: true },
+              tournamentSports: {
+                where: { status: "ACTIVE" },
+                select: { id: true, sportId: true },
               },
             },
           });
@@ -126,18 +120,60 @@ export function requireTournamentSportAccess(options: AuthorizationOptions) {
             return;
           }
 
-          sportId = tournament.sportId;
-          universityId = tournament.sport.universityId;
+          universityId = tournament.universityId;
+
+          const bodyTournamentSportId = req.body?.tournamentSportId;
+          const bodyTeamAId = req.body?.teamAId;
+          let resolvedSportId: string | null = null;
+
+          if (isValidUuid(bodyTournamentSportId)) {
+            const matched = tournament.tournamentSports.find(
+              (ts) => ts.id === bodyTournamentSportId,
+            );
+            if (!matched) {
+              res.status(404).json({
+                success: false,
+                message: "Tournament sport not found in this tournament.",
+              });
+              return;
+            }
+            resolvedSportId = matched.sportId;
+          } else if (isValidUuid(bodyTeamAId)) {
+            const teamA = await prisma.team.findUnique({
+              where: { id: bodyTeamAId },
+              select: {
+                tournamentId: true,
+                tournamentSport: { select: { sportId: true } },
+              },
+            });
+            if (teamA && teamA.tournamentId === id) {
+              resolvedSportId = teamA.tournamentSport.sportId;
+            }
+          }
+
+          if (!resolvedSportId) {
+            if (tournament.tournamentSports.length === 1) {
+              resolvedSportId = tournament.tournamentSports[0]!.sportId;
+            } else if (tournament.sportId) {
+              resolvedSportId = tournament.sportId;
+            } else {
+              res.status(400).json({
+                success: false,
+                message: "A valid tournamentSportId is required.",
+              });
+              return;
+            }
+          }
+
+          sportId = resolvedSportId;
         } else {
           const match = await prisma.match.findUnique({
             where: { id },
             select: {
-              tournament: {
+              tournamentSport: {
                 select: {
                   sportId: true,
-                  sport: {
-                    select: { universityId: true },
-                  },
+                  universityId: true,
                 },
               },
             },
@@ -151,8 +187,8 @@ export function requireTournamentSportAccess(options: AuthorizationOptions) {
             return;
           }
 
-          sportId = match.tournament.sportId;
-          universityId = match.tournament.sport.universityId;
+          sportId = match.tournamentSport.sportId;
+          universityId = match.tournamentSport.universityId;
         }
       } else if (options.resource === "innings") {
         // New innings logic
@@ -160,12 +196,10 @@ export function requireTournamentSportAccess(options: AuthorizationOptions) {
           const match = await prisma.match.findUnique({
             where: { id },
             select: {
-              tournament: {
+              tournamentSport: {
                 select: {
                   sportId: true,
-                  sport: {
-                    select: { universityId: true },
-                  },
+                  universityId: true,
                 },
               },
             },
@@ -179,20 +213,18 @@ export function requireTournamentSportAccess(options: AuthorizationOptions) {
             return;
           }
 
-          sportId = match.tournament.sportId;
-          universityId = match.tournament.sport.universityId;
+          sportId = match.tournamentSport.sportId;
+          universityId = match.tournamentSport.universityId;
         } else {
           const innings = await prisma.innings.findUnique({
             where: { id },
             select: {
               match: {
                 select: {
-                  tournament: {
+                  tournamentSport: {
                     select: {
                       sportId: true,
-                      sport: {
-                        select: { universityId: true },
-                      },
+                      universityId: true,
                     },
                   },
                 },
@@ -208,8 +240,8 @@ export function requireTournamentSportAccess(options: AuthorizationOptions) {
             return;
           }
 
-          sportId = innings.match.tournament.sportId;
-          universityId = innings.match.tournament.sport.universityId;
+          sportId = innings.match.tournamentSport.sportId;
+          universityId = innings.match.tournamentSport.universityId;
         }
       } else if (options.resource === "scoreEvent") {
         const scoreEvent = await prisma.scoreEvent.findUnique({
@@ -219,14 +251,10 @@ export function requireTournamentSportAccess(options: AuthorizationOptions) {
               select: {
                 match: {
                   select: {
-                    tournament: {
+                    tournamentSport: {
                       select: {
                         sportId: true,
-                        sport: {
-                          select: {
-                            universityId: true,
-                          },
-                        },
+                        universityId: true,
                       },
                     },
                   },
@@ -244,8 +272,8 @@ export function requireTournamentSportAccess(options: AuthorizationOptions) {
           return;
         }
 
-        sportId = scoreEvent.innings.match.tournament.sportId;
-        universityId = scoreEvent.innings.match.tournament.sport.universityId;
+        sportId = scoreEvent.innings.match.tournamentSport.sportId;
+        universityId = scoreEvent.innings.match.tournamentSport.universityId;
       } else {
         res.status(400).json({
           success: false,
@@ -341,14 +369,10 @@ export async function requireTeamSportAccess(
     const team = await prisma.team.findUnique({
       where: { id: teamId },
       select: {
-        tournament: {
+        tournamentSport: {
           select: {
             sportId: true,
-            sport: {
-              select: {
-                universityId: true,
-              },
-            },
+            universityId: true,
           },
         },
       },
@@ -362,9 +386,9 @@ export async function requireTeamSportAccess(
       return;
     }
 
-    const { sportId, sport } = team.tournament;
+    const { sportId, universityId } = team.tournamentSport;
 
-    if (sport.universityId !== authUser.universityId) {
+    if (universityId !== authUser.universityId) {
       res.status(403).json({
         success: false,
         message: "This team belongs to another university.",

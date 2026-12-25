@@ -4,7 +4,8 @@ import { prisma } from "../db/prisma.js";
 import { AppError } from "../utils/appError.js";
 
 type CreateTeamInput = {
-  tournamentId: string;
+  tournamentSportId: string;
+  tournamentId?: string;
   name: string;
   logoUrl?: string | null;
 };
@@ -19,7 +20,7 @@ function handlePrismaError(error: unknown): never {
     if (error.code === "P2002") {
       throw new AppError(
         409,
-        "A team with this name already exists in this tournament.",
+        "A team with this name already exists in this tournament sport.",
       );
     }
 
@@ -45,21 +46,54 @@ export async function createTeam(input: CreateTeamInput) {
     throw new AppError(400, "Team name cannot be empty.");
   }
 
-  const tournament = await prisma.tournament.findUnique({
-    where: { id: input.tournamentId },
-    select: { id: true },
+  const tournamentSport = await prisma.tournamentSport.findUnique({
+    where: { id: input.tournamentSportId },
+    select: {
+      id: true,
+      tournamentId: true,
+      status: true,
+    },
   });
 
-  if (!tournament) {
-    throw new AppError(404, "Tournament not found.");
+  if (!tournamentSport) {
+    throw new AppError(404, "Tournament sport not found.");
+  }
+
+  if (
+    input.tournamentId !== undefined &&
+    tournamentSport.tournamentId !== input.tournamentId
+  ) {
+    throw new AppError(
+      400,
+      "Tournament sport does not belong to the specified tournament.",
+    );
+  }
+
+  if (tournamentSport.status !== "ACTIVE") {
+    throw new AppError(
+      400,
+      "Cannot create a team for an inactive tournament sport.",
+    );
   }
 
   try {
     return await prisma.team.create({
       data: {
-        tournamentId: input.tournamentId,
+        tournamentId: tournamentSport.tournamentId,
+        tournamentSportId: tournamentSport.id,
         name,
         logoUrl: input.logoUrl ?? null,
+      },
+      include: {
+        tournament: {
+          select: { id: true, name: true },
+        },
+        tournamentSport: {
+          select: {
+            id: true,
+            sport: { select: { id: true, name: true } },
+          },
+        },
       },
     });
   } catch (error) {
@@ -67,13 +101,27 @@ export async function createTeam(input: CreateTeamInput) {
   }
 }
 
-export async function listTeams(universityId: string, tournamentId?: string) {
+export async function listTeams(
+  universityId: string,
+  tournamentId?: string,
+  tournamentSportId?: string,
+) {
   return prisma.team.findMany({
     where: {
       ...(tournamentId ? { tournamentId } : {}),
+      ...(tournamentSportId ? { tournamentSportId } : {}),
       tournament: {
-        sport: {
-          universityId,
+        universityId,
+      },
+    },
+    include: {
+      tournament: {
+        select: { id: true, name: true },
+      },
+      tournamentSport: {
+        select: {
+          id: true,
+          sport: { select: { id: true, name: true } },
         },
       },
     },
@@ -86,9 +134,7 @@ export async function getTeam(id: string, universityId: string) {
     where: {
       id,
       tournament: {
-        sport: {
-          universityId,
-        },
+        universityId,
       },
     },
     include: {
@@ -96,6 +142,17 @@ export async function getTeam(id: string, universityId: string) {
         select: {
           id: true,
           name: true,
+        },
+      },
+      tournamentSport: {
+        select: {
+          id: true,
+          sport: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
         },
       },
       _count: {

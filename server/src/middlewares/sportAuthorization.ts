@@ -27,35 +27,86 @@ export async function requireSportAssignment(
       return;
     }
 
-    const tournamentId = req.body?.tournamentId;
+    const rawTournamentSportId = req.body?.tournamentSportId;
+    const rawTournamentId = req.body?.tournamentId;
+    const rawSportId = req.body?.sportId;
 
-    if (!isValidUuid(tournamentId)) {
-      res.status(400).json({
-        success: false,
-        message: "A valid tournamentId UUID is required.",
-      });
-      return;
-    }
+    let sportId: string | null = null;
 
-    // Resolve the tournament's sport and verify university ownership.
-    const tournament = await prisma.tournament.findFirst({
-      where: {
-        id: tournamentId,
-        sport: {
+    if (rawTournamentSportId !== undefined) {
+      if (!isValidUuid(rawTournamentSportId)) {
+        res.status(400).json({
+          success: false,
+          message: "A valid tournamentSportId UUID is required.",
+        });
+        return;
+      }
+
+      const tournamentSport = await prisma.tournamentSport.findFirst({
+        where: {
+          id: rawTournamentSportId,
           universityId: authUser.universityId,
         },
-      },
-      select: {
-        sportId: true,
-      },
-    });
-
-    if (!tournament) {
-      res.status(404).json({
-        success: false,
-        message: "Tournament not found in your university.",
+        select: {
+          sportId: true,
+        },
       });
-      return;
+
+      if (!tournamentSport) {
+        res.status(404).json({
+          success: false,
+          message: "Tournament sport not found in your university.",
+        });
+        return;
+      }
+
+      sportId = tournamentSport.sportId;
+    } else {
+      if (!isValidUuid(rawTournamentId)) {
+        res.status(400).json({
+          success: false,
+          message: "A valid tournamentId UUID is required.",
+        });
+        return;
+      }
+
+      const tournament = await prisma.tournament.findFirst({
+        where: {
+          id: rawTournamentId,
+          universityId: authUser.universityId,
+        },
+        select: {
+          sportId: true,
+          tournamentSports: {
+            where: {
+              status: "ACTIVE",
+              ...(isValidUuid(rawSportId) ? { sportId: rawSportId } : {}),
+            },
+            select: { sportId: true },
+            take: 2,
+          },
+        },
+      });
+
+      if (!tournament) {
+        res.status(404).json({
+          success: false,
+          message: "Tournament not found in your university.",
+        });
+        return;
+      }
+
+      if (tournament.tournamentSports.length === 1) {
+        sportId = tournament.tournamentSports[0]!.sportId;
+      } else if (tournament.tournamentSports.length > 1) {
+        res.status(400).json({
+          success: false,
+          message: "A valid tournamentSportId UUID is required for multi-sport tournaments.",
+        });
+        return;
+      } else {
+        sportId = tournament.sportId;
+      }
     }
 
     // Admins can manage all sports in their own university.
@@ -72,11 +123,19 @@ export async function requireSportAssignment(
       return;
     }
 
+    if (!sportId) {
+      res.status(403).json({
+        success: false,
+        message: "You are not authorized to manage this sport.",
+      });
+      return;
+    }
+
     // Coordinators need an active assignment for this sport.
     const assignment = await prisma.coordinatorAssignment.findFirst({
       where: {
         userId: authUser.userId,
-        sportId: tournament.sportId,
+        sportId,
         status: "ACTIVE",
         sport: {
           universityId: authUser.universityId,
@@ -123,47 +182,95 @@ export async function requireSportCreateAccess(
       return;
     }
 
-    const sportId = req.body?.sportId;
+    const rawSportIds = req.body?.sportIds;
+    const rawSportId = req.body?.sportId;
 
-    if (!isValidUuid(sportId)) {
-      res.status(400).json({
-        success: false,
-        message: "A valid sportId UUID is required.",
-      });
-      return;
+    let sportIds: string[] = [];
+
+    if (rawSportIds !== undefined) {
+      if (!Array.isArray(rawSportIds) || rawSportIds.length === 0) {
+        res.status(400).json({
+          success: false,
+          message: "sportIds must be a non-empty array of UUIDs.",
+        });
+        return;
+      }
+
+      const deduped = new Set<string>();
+      for (const item of rawSportIds) {
+        if (!isValidUuid(item)) {
+          res.status(400).json({
+            success: false,
+            message: "Each sportId in sportIds must be a valid UUID.",
+          });
+          return;
+        }
+        deduped.add(item.trim());
+      }
+      sportIds = Array.from(deduped);
+    } else {
+      if (!isValidUuid(rawSportId)) {
+        res.status(400).json({
+          success: false,
+          message: "A valid sportId or sportIds array is required.",
+        });
+        return;
+      }
+      sportIds = [rawSportId.trim()];
     }
 
-    const sport = await prisma.sport.findUnique({
-      where: { id: sportId.trim() },
-      select: {
-        id: true,
-        universityId: true,
-        status: true,
-      },
-    });
+    const sports =
+      sportIds.length === 1
+        ? (() => {
+            return prisma.sport
+              .findUnique({
+                where: { id: sportIds[0]! },
+                select: {
+                  id: true,
+                  universityId: true,
+                  status: true,
+                },
+              })
+              .then((s) => (s ? [s] : []));
+          })()
+        : prisma.sport.findMany({
+            where: { id: { in: sportIds } },
+            select: {
+              id: true,
+              universityId: true,
+              status: true,
+            },
+          });
 
-    if (!sport) {
+    const resolvedSports = await sports;
+
+    if (resolvedSports.length !== sportIds.length) {
       res.status(404).json({
         success: false,
-        message: "Sport not found.",
+        message:
+          sportIds.length === 1
+            ? "Sport not found."
+            : "One or more sports were not found.",
       });
       return;
     }
 
-    if (sport.universityId !== authUser.universityId) {
-      res.status(403).json({
-        success: false,
-        message: "This sport belongs to another university.",
-      });
-      return;
-    }
+    for (const sport of resolvedSports) {
+      if (sport.universityId !== authUser.universityId) {
+        res.status(403).json({
+          success: false,
+          message: "This sport belongs to another university.",
+        });
+        return;
+      }
 
-    if (sport.status !== "ACTIVE") {
-      res.status(400).json({
-        success: false,
-        message: "Cannot create a tournament for an inactive sport.",
-      });
-      return;
+      if (sport.status !== "ACTIVE") {
+        res.status(400).json({
+          success: false,
+          message: "Cannot create a tournament for an inactive sport.",
+        });
+        return;
+      }
     }
 
     const isAdmin = await prisma.userRole.findFirst({
@@ -179,19 +286,19 @@ export async function requireSportCreateAccess(
       return;
     }
 
-    const assignment = await prisma.coordinatorAssignment.findFirst({
+    const assignments = await prisma.coordinatorAssignment.findMany({
       where: {
         userId: authUser.userId,
-        sportId: sport.id,
+        sportId: { in: sportIds },
         status: "ACTIVE",
         sport: {
           universityId: authUser.universityId,
         },
       },
-      select: { id: true },
+      select: { sportId: true },
     });
 
-    if (!assignment) {
+    if (assignments.length !== sportIds.length) {
       res.status(403).json({
         success: false,
         message: "You are not authorized to manage this sport.",

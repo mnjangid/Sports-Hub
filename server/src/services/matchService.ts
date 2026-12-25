@@ -4,7 +4,8 @@ import { prisma } from "../db/prisma.js";
 import { AppError } from "../utils/appError.js";
 
 type CreateMatchInput = {
-  tournamentId: string;
+  tournamentSportId: string;
+  tournamentId?: string;
   teamAId: string;
   teamBId: string;
   venue?: string;
@@ -14,6 +15,7 @@ type CreateMatchInput = {
 type ListMatchesInput = {
   universityId: string;
   tournamentId?: string;
+  tournamentSportId?: string;
   teamId?: string;
   status?: MatchStatus;
 };
@@ -27,19 +29,38 @@ type UpdateMatchInput = {
 };
 
 export async function createMatch(input: CreateMatchInput) {
-  const { tournamentId, teamAId, teamBId, venue, scheduledAt } = input;
+  const { tournamentSportId, tournamentId, teamAId, teamBId, venue, scheduledAt } = input;
 
-  const tournament = await prisma.tournament.findUnique({
-    where: { id: tournamentId },
+  const tournamentSport = await prisma.tournamentSport.findUnique({
+    where: { id: tournamentSportId },
+    select: { id: true, tournamentId: true, status: true },
   });
 
-  if (!tournament) {
-    throw new AppError(404, "Tournament not found");
+  if (!tournamentSport) {
+    throw new AppError(404, "Tournament sport not found");
+  }
+
+  if (tournamentId !== undefined && tournamentSport.tournamentId !== tournamentId) {
+    throw new AppError(400, "Tournament sport does not belong to this tournament");
+  }
+
+  if (tournamentSport.status !== "ACTIVE") {
+    throw new AppError(400, "Cannot create a match for an inactive tournament sport");
+  }
+
+  if (teamAId === teamBId) {
+    throw new AppError(400, "A team cannot play against itself");
   }
 
   const [teamA, teamB] = await Promise.all([
-    prisma.team.findUnique({ where: { id: teamAId } }),
-    prisma.team.findUnique({ where: { id: teamBId } }),
+    prisma.team.findUnique({
+      where: { id: teamAId },
+      select: { id: true, tournamentSportId: true },
+    }),
+    prisma.team.findUnique({
+      where: { id: teamBId },
+      select: { id: true, tournamentSportId: true },
+    }),
   ]);
 
   if (!teamA) {
@@ -51,14 +72,15 @@ export async function createMatch(input: CreateMatchInput) {
   }
 
   if (
-    teamA.tournamentId !== tournamentId ||
-    teamB.tournamentId !== tournamentId
+    teamA.tournamentSportId !== tournamentSport.id ||
+    teamB.tournamentSportId !== tournamentSport.id
   ) {
-    throw new AppError(400, "Both teams must belong to this tournament");
+    throw new AppError(400, "Both teams must belong to this tournament sport");
   }
 
   const data: Prisma.MatchUncheckedCreateInput = {
-    tournamentId,
+    tournamentId: tournamentSport.tournamentId,
+    tournamentSportId: tournamentSport.id,
     teamAId,
     teamBId,
   };
@@ -66,20 +88,35 @@ export async function createMatch(input: CreateMatchInput) {
   if (venue !== undefined) data.venue = venue;
   if (scheduledAt !== undefined) data.scheduledAt = scheduledAt;
 
-  return prisma.match.create({ data });
+  return prisma.match.create({
+    data,
+    include: {
+      tournament: {
+        select: { id: true, name: true },
+      },
+      tournamentSport: {
+        select: {
+          id: true,
+          sport: { select: { id: true, name: true } },
+        },
+      },
+    },
+  });
 }
 
 export async function listMatches(input: ListMatchesInput) {
   const where: Prisma.MatchWhereInput = {
     tournament: {
-      sport: {
-        universityId: input.universityId,
-      },
+      universityId: input.universityId,
     },
   };
 
   if (input.tournamentId) {
     where.tournamentId = input.tournamentId;
+  }
+
+  if (input.tournamentSportId) {
+    where.tournamentSportId = input.tournamentSportId;
   }
 
   if (input.status) {
@@ -95,6 +132,17 @@ export async function listMatches(input: ListMatchesInput) {
 
   return prisma.match.findMany({
     where,
+    include: {
+      tournament: {
+        select: { id: true, name: true },
+      },
+      tournamentSport: {
+        select: {
+          id: true,
+          sport: { select: { id: true, name: true } },
+        },
+      },
+    },
     orderBy: { scheduledAt: "asc" },
   });
 }
@@ -104,14 +152,18 @@ export async function getMatch(id: string, universityId: string) {
     where: {
       id,
       tournament: {
-        sport: {
-          universityId,
-        },
+        universityId,
       },
     },
     include: {
       tournament: {
         select: { id: true, name: true },
+      },
+      tournamentSport: {
+        select: {
+          id: true,
+          sport: { select: { id: true, name: true } },
+        },
       },
       teamA: {
         select: { id: true, name: true },
