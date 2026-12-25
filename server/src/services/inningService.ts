@@ -30,10 +30,26 @@ export async function createInnings(input: CreateInningsInput) {
 
   const match = await prisma.match.findUnique({
     where: { id: matchId },
+    include: {
+      tournamentSport: {
+        select: {
+          sport: {
+            select: { name: true },
+          },
+        },
+      },
+    },
   });
 
   if (!match) {
     throw new AppError(404, "Match not found");
+  }
+
+  if (match.tournamentSport.sport.name.trim().toLowerCase() !== "cricket") {
+    throw new AppError(
+      400,
+      "Innings can only be created for Cricket matches",
+    );
   }
 
   const pairOk =
@@ -63,9 +79,7 @@ export async function listInnings(input: ListInningsInput) {
   const where: Prisma.InningsWhereInput = {
     match: {
       tournament: {
-        sport: {
-          universityId: input.universityId,
-        },
+        universityId: input.universityId,
       },
     },
   };
@@ -92,9 +106,7 @@ export async function getInnings(id: string, universityId: string) {
       id,
       match: {
         tournament: {
-          sport: {
-            universityId,
-          },
+          universityId,
         },
       },
     },

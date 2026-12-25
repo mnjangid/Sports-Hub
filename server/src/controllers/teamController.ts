@@ -149,7 +149,14 @@ export async function createTeam(
   next: NextFunction,
 ) {
   try {
-    const tournamentId = requireValidUuid(req.body?.tournamentId, "tournamentId");
+    const tournamentSportId = requireValidUuid(
+      req.body?.tournamentSportId,
+      "tournamentSportId",
+    );
+    const tournamentId =
+      req.body?.tournamentId !== undefined
+        ? requireValidUuid(req.body.tournamentId, "tournamentId")
+        : undefined;
     const { name, logoUrl } = req.body;
 
     if (typeof name !== "string" || !name.trim()) {
@@ -165,7 +172,8 @@ export async function createTeam(
     }
 
     const team = await teamService.createTeam({
-      tournamentId,
+      tournamentSportId,
+      ...(tournamentId !== undefined ? { tournamentId } : {}),
       name,
       logoUrl,
     });
@@ -189,8 +197,17 @@ export async function listTeams(
       rawTournamentId !== undefined
         ? requireValidUuid(rawTournamentId, "tournamentId")
         : undefined;
+    const rawTournamentSportId = req.query.tournamentSportId;
+    const tournamentSportId =
+      rawTournamentSportId !== undefined
+        ? requireValidUuid(rawTournamentSportId, "tournamentSportId")
+        : undefined;
 
-    const teams = await teamService.listTeams(universityId, tournamentId);
+    const teams = await teamService.listTeams(
+      universityId,
+      tournamentId,
+      tournamentSportId,
+    );
 
     res.status(200).json({ success: true, data: teams });
   } catch (err) {

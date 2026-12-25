@@ -245,7 +245,7 @@ export async function listTeamMembers(
 ) {
   try {
     const universityId = requireValidUuid(req.query.universityId, "universityId");
-    const { teamId, userId, tournamentId, status } = req.query;
+    const { teamId, userId, tournamentId, tournamentSportId, status } = req.query;
 
     const validTeamId =
       teamId !== undefined ? requireValidUuid(teamId, "teamId") : undefined;
@@ -254,6 +254,10 @@ export async function listTeamMembers(
     const validTournamentId =
       tournamentId !== undefined
         ? requireValidUuid(tournamentId, "tournamentId")
+        : undefined;
+    const validTournamentSportId =
+      tournamentSportId !== undefined
+        ? requireValidUuid(tournamentSportId, "tournamentSportId")
         : undefined;
 
     if (status !== undefined && typeof status !== "string") {
@@ -287,6 +291,9 @@ export async function listTeamMembers(
       ...(validUserId !== undefined ? { userId: validUserId } : {}),
       ...(validTournamentId !== undefined
         ? { tournamentId: validTournamentId }
+        : {}),
+      ...(validTournamentSportId !== undefined
+        ? { tournamentSportId: validTournamentSportId }
         : {}),
       status: requestedStatus,
     });

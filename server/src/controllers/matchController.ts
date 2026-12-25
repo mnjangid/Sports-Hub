@@ -233,7 +233,14 @@ export async function createMatch(
   next: NextFunction,
 ) {
   try {
-    const tournamentId = requireValidUuid(req.body?.tournamentId, "tournamentId");
+    const tournamentSportId = requireValidUuid(
+      req.body?.tournamentSportId,
+      "tournamentSportId",
+    );
+    const tournamentId =
+      req.body?.tournamentId !== undefined
+        ? requireValidUuid(req.body.tournamentId, "tournamentId")
+        : undefined;
     const teamAId = requireValidUuid(req.body?.teamAId, "teamAId");
     const teamBId = requireValidUuid(req.body?.teamBId, "teamBId");
     const { venue, scheduledAt } = req.body;
@@ -266,7 +273,8 @@ export async function createMatch(
     }
 
     const match = await matchService.createMatch({
-      tournamentId,
+      tournamentSportId,
+      ...(tournamentId !== undefined && { tournamentId }),
       teamAId,
       teamBId,
       ...(venue !== undefined && { venue }),
@@ -292,6 +300,11 @@ export async function listMatches(
         ? requireValidUuid(req.query.tournamentId, "tournamentId")
         : undefined;
 
+    const tournamentSportId =
+      req.query.tournamentSportId !== undefined
+        ? requireValidUuid(req.query.tournamentSportId, "tournamentSportId")
+        : undefined;
+
     const teamId =
       req.query.teamId !== undefined
         ? requireValidUuid(req.query.teamId, "teamId")
@@ -312,6 +325,7 @@ export async function listMatches(
     const matches = await matchService.listMatches({
       universityId,
       ...(tournamentId && { tournamentId }),
+      ...(tournamentSportId && { tournamentSportId }),
       ...(teamId && { teamId }),
       ...(status && { status: status as MatchStatus }),
     });

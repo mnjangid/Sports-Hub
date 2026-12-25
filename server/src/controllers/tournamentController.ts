@@ -60,10 +60,20 @@ export async function createTournamentController(
   next: NextFunction,
 ) {
   try {
+    const authUser = res.locals.authUser;
+    if (!authUser?.userId || !authUser?.universityId) {
+      res.status(403).json({
+        success: false,
+        message: "A university-scoped account is required for this operation.",
+      });
+      return;
+    }
+
     const {
       name,
       description,
       sportId,
+      sportIds,
       format,
       startDate,
       endDate,
@@ -72,12 +82,27 @@ export async function createTournamentController(
     if (typeof name !== "string" || !name.trim()) {
       res.status(400).json({
         success: false,
-        message: "name and sportId are required",
+        message: "name is required",
       });
       return;
     }
 
-    const validSportId = requireValidUuid(sportId, "sportId");
+    let resolvedSportIds: string[] = [];
+    if (sportIds !== undefined) {
+      if (!Array.isArray(sportIds) || sportIds.length === 0) {
+        res.status(400).json({
+          success: false,
+          message: "sportIds must be a non-empty array of UUIDs",
+        });
+        return;
+      }
+      resolvedSportIds = Array.from(
+        new Set(sportIds.map((id) => requireValidUuid(id, "sportIds"))),
+      );
+    } else {
+      const validSportId = requireValidUuid(sportId, "sportId");
+      resolvedSportIds = [validSportId];
+    }
 
     if (description !== undefined && typeof description !== "string") {
       res.status(400).json({
@@ -135,8 +160,9 @@ export async function createTournamentController(
 
     const tournament = await createTournament({
       name: name.trim(),
-      sportId: validSportId,
-      createdBy: res.locals.authUser.userId,
+      universityId: authUser.universityId,
+      sportIds: resolvedSportIds,
+      createdBy: authUser.userId,
       ...(description !== undefined && { description }),
       ...(format !== undefined && {
         format:

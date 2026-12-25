@@ -391,12 +391,39 @@ test("POST /api/tournaments authorizes using sportId and enforces university own
     universityId: UNIV_A,
     status: "ACTIVE",
   })) as unknown as typeof prisma.sport.findUnique);
-  stubMethod(prisma.tournament, "create", (async () => ({
-    id: "77777777-7777-7777-7777-777777777777",
-    sportId: SPORT_A,
-    name: "MBM Cup",
-    status: "DRAFT",
-  })) as unknown as typeof prisma.tournament.create);
+  stubMethod(prisma, "$transaction", (async (
+    fn: (tx: unknown) => Promise<unknown>,
+  ) =>
+    fn({
+      sport: {
+        findMany: async () => [
+          { id: SPORT_A, universityId: UNIV_A, status: "ACTIVE" },
+        ],
+      },
+      tournament: {
+        create: async () => ({
+          id: "77777777-7777-7777-7777-777777777777",
+          universityId: UNIV_A,
+          name: "MBM Cup",
+          status: "DRAFT",
+        }),
+        findUniqueOrThrow: async () => ({
+          id: "77777777-7777-7777-7777-777777777777",
+          universityId: UNIV_A,
+          name: "MBM Cup",
+          status: "DRAFT",
+          tournamentSports: [
+            {
+              sportId: SPORT_A,
+              sport: { id: SPORT_A, name: "Cricket", status: "ACTIVE" },
+            },
+          ],
+        }),
+      },
+      tournamentSport: {
+        createMany: async () => ({ count: 1 }),
+      },
+    })) as unknown as typeof prisma.$transaction);
 
   const validCreate = await request("POST", "/api/tournaments", {
     token: adminToken,
@@ -424,6 +451,10 @@ test("PATCH /api/innings/:id blocks direct totalRuns/wickets/totalBalls edits an
     match: {
       id: MATCH_1,
       status: "LIVE",
+      tournamentSport: {
+        sportId: SPORT_A,
+        universityId: UNIV_A,
+      },
       tournament: {
         sportId: SPORT_A,
         sport: { universityId: UNIV_A },
@@ -461,6 +492,10 @@ test("PATCH /api/innings/:id blocks direct totalRuns/wickets/totalBalls edits an
     match: {
       id: MATCH_1,
       status: "LIVE",
+      tournamentSport: {
+        sportId: SPORT_A,
+        universityId: UNIV_A,
+      },
       tournament: {
         sportId: SPORT_A,
         sport: { universityId: UNIV_A },
@@ -482,6 +517,10 @@ test("scoreEvent endpoints return standardized HTTP status codes via errorHandle
   stubMethod(prisma.innings, "findUnique", (async () => ({
     id: INNINGS_1,
     match: {
+      tournamentSport: {
+        sportId: SPORT_A,
+        universityId: UNIV_A,
+      },
       tournament: {
         sportId: SPORT_A,
         sport: { universityId: UNIV_A },
@@ -499,6 +538,10 @@ test("scoreEvent endpoints return standardized HTTP status codes via errorHandle
     id: "88888888-8888-8888-8888-888888888888",
     innings: {
       match: {
+        tournamentSport: {
+          sportId: SPORT_A,
+          universityId: UNIV_A,
+        },
         tournament: {
           sportId: SPORT_A,
           sport: { universityId: UNIV_A },
