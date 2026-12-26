@@ -1,126 +1,73 @@
-import { Link, NavLink } from "react-router-dom";
-import { BrandMark } from "../common/BrandMark";
-import { useAppDispatch, useAppSelector } from "../../store/hooks";
-import { closeMobileMenu, toggleMobileMenu } from "../../store/slices/uiSlice";
+import { useState } from "react";
+import { Link, NavLink, useLocation } from "react-router-dom";
+import { scrollToTarget } from "../../hooks/useLenis";
 
-const navItems = [
-  { label: "Home", to: "/" },
+const links = [
+  { label: "Live", to: "/live" },
+  { label: "Roles", to: "/#roles" },
+  { label: "How it works", to: "/#journey" },
+  { label: "Journey", to: "/#journey" },
 ];
 
-export function Navbar() {
-  const mobileMenuOpen = useAppSelector((state) => state.ui.mobileMenuOpen);
-  const dispatch = useAppDispatch();
+export default function Navbar() {
+  const [open, setOpen] = useState(false);
+  const { pathname } = useLocation();
 
-  const handleToggleMobileMenu = () => {
-    dispatch(toggleMobileMenu());
-  };
-
-  const handleCloseMobileMenu = () => {
-    dispatch(closeMobileMenu());
+  const go = (to: string) => (e: React.MouseEvent) => {
+    setOpen(false);
+    if (to.startsWith("/#") && pathname === "/") {
+      e.preventDefault();
+      scrollToTarget(to.slice(1));
+    }
   };
 
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
-        <Link
-          to="/"
-          onClick={handleCloseMobileMenu}
-          className="flex items-center gap-2.5 text-slate-900"
-        >
-          <BrandMark />
-          <div className="flex flex-col">
-            <span className="text-base font-bold tracking-tight leading-none">
-              Sports-Hub
-            </span>
-            <span className="text-[11px] font-medium text-slate-500">
-              University Sports Platform
-            </span>
-          </div>
-        </Link>
-
-        <nav className="hidden items-center gap-6 md:flex" aria-label="Primary">
-          {navItems.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              className={({ isActive }) =>
-                `text-sm font-medium transition-colors ${
-                  isActive
-                    ? "text-emerald-700"
-                    : "text-slate-600 hover:text-slate-900"
-                }`
-              }
-            >
-              {item.label}
-            </NavLink>
-          ))}
-          <a
-            href="#upcoming-tournaments"
-            className="text-sm font-medium text-slate-600 transition-colors hover:text-slate-900"
-          >
-            Tournaments
-          </a>
-        </nav>
-
+    <header className="fixed inset-x-0 top-0 z-50">
+      <div className="mx-auto mt-3 flex max-w-[1200px] items-center justify-between gap-4 rounded-2xl border border-line/70 bg-white/80 px-4 py-3 shadow-nav backdrop-blur-xl max-md:relative max-md:h-[68px] max-md:justify-center">
         <button
-          type="button"
-          onClick={handleToggleMobileMenu}
-          className="inline-flex items-center justify-center rounded-md border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 hover:text-slate-900 md:hidden"
-          aria-expanded={mobileMenuOpen}
-          aria-label="Toggle navigation menu"
+          aria-label="Open menu" aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="hidden h-11 w-11 items-center justify-center rounded-xl border border-line bg-white max-md:absolute max-md:left-3 max-md:flex"
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            className="h-5 w-5"
-            aria-hidden="true"
-          >
-            {mobileMenuOpen ? (
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M6 18L18 6M6 6l12 12"
-              />
-            ) : (
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M4 6h16M4 12h16M4 18h16"
-              />
-            )}
+          <svg viewBox="0 0 24 24" className="h-5 w-5 stroke-ink" fill="none" strokeWidth="2.2" strokeLinecap="round">
+            <path d="M4 7h16M4 12h16M4 17h10" />
           </svg>
         </button>
+
+        <Link to="/" className="flex items-center gap-2.5 max-md:absolute max-md:left-1/2 max-md:-translate-x-1/2">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-deep font-display text-lg font-extrabold text-white">S</span>
+          <span className="font-display text-xl font-extrabold text-ink">SportsHub</span>
+        </Link>
+
+        <nav className="flex items-center gap-1 rounded-full bg-subtle p-1 max-md:hidden">
+          {links.map((l) => (
+            <NavLink key={l.label} to={l.to} onClick={go(l.to)}
+              className={({ isActive }) =>
+                `rounded-full px-4 py-2 text-[15px] font-semibold transition ${
+                  isActive && l.to === "/live" ? "bg-white text-primary shadow" : "text-body hover:text-ink"}`}>
+              {l.label}
+            </NavLink>
+          ))}
+        </nav>
+
+        <div className="flex items-center gap-2 max-md:hidden">
+          <button className="btn btn-ghost !px-4 !py-2.5">Log in</button>
+          <button className="btn btn-primary !px-4 !py-2.5">Get started</button>
+        </div>
       </div>
 
-      {mobileMenuOpen && (
-        <div className="border-t border-slate-200 bg-white px-4 py-3 md:hidden">
-          <nav className="flex flex-col gap-2" aria-label="Mobile">
-            {navItems.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                onClick={handleCloseMobileMenu}
-                className={({ isActive }) =>
-                  `rounded-md px-3 py-2 text-sm font-medium ${
-                    isActive
-                      ? "bg-emerald-50 text-emerald-700"
-                      : "text-slate-700 hover:bg-slate-100"
-                  }`
-                }
-              >
-                {item.label}
-              </NavLink>
-            ))}
-            <a
-              href="#upcoming-tournaments"
-              onClick={handleCloseMobileMenu}
-              className="rounded-md px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
-            >
-              Tournaments
-            </a>
-          </nav>
+      {open && (
+        <div className="absolute inset-x-3 top-[84px] rounded-2xl border border-line bg-white p-3 shadow-menu md:hidden">
+          {links.map((l) => (
+            <Link key={l.label} to={l.to} onClick={go(l.to)}
+              className="block rounded-xl px-4 py-3 font-semibold text-ink hover:bg-subtle">
+              {l.label}
+            </Link>
+          ))}
+          <div className="mt-2 flex gap-2 border-t border-line pt-3">
+            <button className="btn btn-ghost flex-1 border !border-line">Log in</button>
+            <button className="btn btn-primary flex-1">Get started</button>
+          </div>
         </div>
       )}
     </header>
