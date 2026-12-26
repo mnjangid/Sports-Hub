@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { scrollToTarget } from "../../hooks/useLenis";
+import LogoMark from "./LogoMark";
 
 const links = [
-  { label: "Live", to: "/live" },
+  { label: "Live Scores", to: "/live" },
   { label: "Roles", to: "/#roles" },
-  { label: "How it works", to: "/#journey" },
-  { label: "Journey", to: "/#journey" },
+  { label: "How it works", to: "#" },
+  { label: "Contact Us", to: "#" },
 ];
 
 export default function Navbar() {
@@ -35,7 +36,7 @@ export default function Navbar() {
         </button>
 
         <Link to="/" className="flex items-center gap-2.5 max-md:absolute max-md:left-1/2 max-md:-translate-x-1/2">
-          <span className="flex h-10 w-10 max-md:h-9 max-md:w-9 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-deep font-display text-lg font-extrabold text-white">S</span>
+          <LogoMark />
           <span className="font-display text-xl font-extrabold text-ink">SportsHub</span>
         </Link>
 
@@ -43,8 +44,8 @@ export default function Navbar() {
           {links.map((l) => (
             <NavLink key={l.label} to={l.to} onClick={go(l.to)}
               className={({ isActive }) =>
-                `rounded-full px-4 py-2 text-[15px] font-semibold transition ${
-                  isActive && l.to === "/live" ? "bg-white text-primary shadow" : "text-body hover:text-ink"}`}>
+                `rounded-full px-4 py-2 text-[15px] font-semibold transition-all duration-300 hover:bg-white  hover:shadow-[0_2px_10px_rgba(21,94,239,.16)] ${
+                  isActive && l.to === "/live" ? "bg-white text-primary shadow" : "text-body"}`}>
               {l.label}
             </NavLink>
           ))}
@@ -60,7 +61,7 @@ export default function Navbar() {
         <div className="absolute inset-x-3 top-[70px] rounded-2xl border border-line bg-white p-3 shadow-menu md:hidden">
           {links.map((l) => (
             <Link key={l.label} to={l.to} onClick={go(l.to)}
-              className="block rounded-xl px-4 py-3 font-semibold text-ink hover:bg-subtle">
+              className="block rounded-xl px-4 py-3 font-semibold text-ink transition-colors duration-300 hover:bg-selected hover:text-primary">
               {l.label}
             </Link>
           ))}

@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import LogoMark from "./LogoMark";
 
 const cols: [string, [string, string][]][] = [
   ["Product", [["Live scores", "/live"], ["Roles", "/#roles"], ["How it works", "/#journey"], ["Every sport", "/#collage"]]],
@@ -8,12 +9,13 @@ const cols: [string, [string, string][]][] = [
 
 export default function Footer() {
   return (
-    <footer className="bg-night-soft pt-[72px] text-night-text">
+    <footer className="bg-black pt-[72px] text-night-text">
       <div className="wrap">
         <div className="grid grid-cols-[2fr_1fr_1fr_1fr] gap-12 pb-[52px] max-md:grid-cols-2 max-sm:grid-cols-1">
           <div>
             <span className="flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-deep font-display text-lg font-extrabold text-white">S</span>
+              {/* <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-deep font-display text-lg font-extrabold text-white">S</span> */}
+              <LogoMark />
               <b className="font-display text-xl text-white">SportsHub</b>
             </span>
             <p className="mt-4 max-w-[320px] text-[15px] leading-relaxed">
@@ -31,7 +33,7 @@ export default function Footer() {
         </div>
         <div className="flex flex-wrap justify-between gap-4 border-t border-night-line py-6 text-sm text-night-muted">
           <span>© 2026 SportsHub. Built for campus sport.</span>
-          <span>Sample data shown in this demo</span>
+          <span>Made by Manmohan and surendra 😎</span>
         </div>
       </div>
     </footer>

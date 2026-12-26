@@ -17,9 +17,9 @@ export function useLenis() {
   }, []);
 }
 
-export function scrollToTarget(target: string | number) {
+export function scrollToTarget(target: string | number, immediate = false) {
   const lenis = (window as unknown as { lenis?: Lenis }).lenis;
-  if (lenis) lenis.scrollTo(target as never, { duration: 1.1 });
-  else if (typeof target === "number") window.scrollTo({ top: target, behavior: "smooth" });
+  if (lenis) lenis.scrollTo(target as never, immediate ? { immediate: true } : { duration: 1.1 });
+  else if (typeof target === "number") window.scrollTo({ top: target, behavior: immediate ? "auto" : "smooth" });
   else document.querySelector(target)?.scrollIntoView({ behavior: "smooth" });
 }

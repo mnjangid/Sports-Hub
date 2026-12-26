@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { heroSlides } from "../../data/landing";
-import { scrollToTarget } from "../../hooks/useLenis";
+import { scrollToTarget } from "../../hooks/useLenis.ts";
 
 export default function Hero() {
   const [active, setActive] = useState(0);
