@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
-import { collageImages } from "../../data/landing";
+import { collageImages } from "../../data/landing.ts";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -36,8 +36,8 @@ export default function Collage() {
           <img key={src + i} src={src} alt="Campus sport"
             className={`collage-img absolute z-[1] aspect-[4/3] w-[clamp(104px,22vw,330px)] border-8 border-white object-cover shadow-card max-md:w-[clamp(92px,30vw,210px)] max-md:border-4 ${spots[i]}`} />
         ))}
-        <div className="relative z-[2] max-w-[min(720px,54vw)] rounded-full bg-white/55 px-10 py-8 text-center backdrop-blur-md max-md:max-w-[72vw]">
-          <h2 className="font-display text-[clamp(26px,4.2vw,52px)] font-extrabold leading-[1.12] text-ink">
+        <div className="relative z-[2] max-w-[min(720px,54vw)] px-10 py-8 text-center max-md:max-w-[72vw]">
+          <h2 className="font-display text-[clamp(26px,4.2vw,52px)] font-extrabold leading-[1.12] text-ink [text-shadow:0_0_20px_rgba(255,255,255,1),0_0_40px_rgba(255,255,255,0.9)]">
             Every campus sport. Every student.{" "}
             <em className="text-primary">One proper platform.</em>
           </h2>

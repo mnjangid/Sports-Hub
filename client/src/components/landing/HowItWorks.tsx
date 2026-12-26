@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import gsap from "gsap";
-import { howSteps } from "../../data/landing";
+import { howSteps } from "../../data/landing.ts";
 
 gsap.registerPlugin(ScrollTrigger);
 

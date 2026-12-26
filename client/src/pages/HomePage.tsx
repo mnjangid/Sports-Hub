@@ -1,4 +1,4 @@
-import Hero from "../components/landing/Hero";
+import Hero from "../components/landing/Hero.tsx";
 import Collage from "../components/landing/Collage";
 import RolesCurve from "../components/landing/RolesCurve";
 import AndSection from "../components/landing/AndSection";

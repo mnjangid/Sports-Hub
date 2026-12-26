@@ -23,11 +23,11 @@ export default function Navbar() {
 
   return (
     <header className="fixed inset-x-0 top-0 z-50">
-      <div className="mx-auto mt-3 flex max-w-[1200px] items-center justify-between gap-4 rounded-2xl border border-line/70 bg-white/80 px-4 py-3 shadow-nav backdrop-blur-xl max-md:relative max-md:h-[68px] max-md:justify-center">
+      <div className="mx-auto mt-3 flex max-md:mx-3 max-w-[1200px] items-center justify-between gap-4 rounded-2xl border border-line/70 bg-white/80 px-4 py-3 shadow-nav backdrop-blur-xl max-md:relative max-md:h-[58px] max-md:justify-center">
         <button
           aria-label="Open menu" aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className="hidden h-11 w-11 items-center justify-center rounded-xl border border-line bg-white max-md:absolute max-md:left-3 max-md:flex"
+          className="hidden h-11 w-11 max-md:h-10 max-md:w-10 items-center justify-center rounded-xl border border-line bg-white max-md:absolute max-md:left-3 max-md:flex"
         >
           <svg viewBox="0 0 24 24" className="h-5 w-5 stroke-ink" fill="none" strokeWidth="2.2" strokeLinecap="round">
             <path d="M4 7h16M4 12h16M4 17h10" />
@@ -35,7 +35,7 @@ export default function Navbar() {
         </button>
 
         <Link to="/" className="flex items-center gap-2.5 max-md:absolute max-md:left-1/2 max-md:-translate-x-1/2">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-deep font-display text-lg font-extrabold text-white">S</span>
+          <span className="flex h-10 w-10 max-md:h-9 max-md:w-9 items-center justify-center rounded-xl bg-gradient-to-br from-primary to-deep font-display text-lg font-extrabold text-white">S</span>
           <span className="font-display text-xl font-extrabold text-ink">SportsHub</span>
         </Link>
 
@@ -57,7 +57,7 @@ export default function Navbar() {
       </div>
 
       {open && (
-        <div className="absolute inset-x-3 top-[84px] rounded-2xl border border-line bg-white p-3 shadow-menu md:hidden">
+        <div className="absolute inset-x-3 top-[70px] rounded-2xl border border-line bg-white p-3 shadow-menu md:hidden">
           {links.map((l) => (
             <Link key={l.label} to={l.to} onClick={go(l.to)}
               className="block rounded-xl px-4 py-3 font-semibold text-ink hover:bg-subtle">

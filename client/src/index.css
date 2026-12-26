@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "tailwindcss";
 
 /* ============================================================
    SportsHub — Global Theme
@@ -29,6 +28,13 @@
   --color-night-soft: #0B0F16;     /* footer */
   --color-night-text: #A9B6C9;     /* body text on black */
   --color-night-accent: #7FA8F5;   /* soft blue accent on black */
+  --color-night-line: #1D2735;
+  --color-night-muted: #7C8AA0;
+  --color-night-soft: #C7D2E4;
+  --color-night-body: #B9C4D6;
+  --color-hero-accent: #A9C6FF;
+  --color-progress-track: #D7E1EF;
+  --color-box-text: #3D4A5E;
 
   /* ---- Typography ---- */
   --font-display: "Sora Variable", "Sora", sans-serif;   /* headings / scores */
@@ -50,6 +56,8 @@
   --section-y-mobile: 64px;
 }
 
+@layer base {
+
 /* ---- Base ---- */
 html, body { overflow-x: clip; }
 body {
@@ -60,7 +68,7 @@ body {
 }
 ::selection { background: var(--color-primary); color: #fff; }
 
-h1, h2, h3, .font-display { font-family: var(--font-display); color: var(--color-ink); }
+h1, h2, h3 { font-family: var(--font-display); }
 em { font-style: italic; color: var(--color-primary); }
 
 .wrap { max-width: var(--container-max); margin: 0 auto; padding: 0 24px; }
@@ -120,7 +128,9 @@ em { font-style: italic; color: var(--color-primary); }
 .label { display: block; margin-bottom: 8px; font-weight: 700; font-size: 14px; color: var(--color-ink); }
 
 /* ---- Scrollbar ---- */
-/* ::-webkit-scrollbar { width: 10px; }
+::-webkit-scrollbar { width: 10px; }
 ::-webkit-scrollbar-track { background: var(--color-subtle); }
 ::-webkit-scrollbar-thumb { background: #C3D2E6; border-radius: var(--radius-pill); }
-::-webkit-scrollbar-thumb:hover { background: var(--color-primary); } */
+::-webkit-scrollbar-thumb:hover { background: var(--color-primary); }
+
+}
