@@ -4,7 +4,7 @@ import LogoMark from "./LogoMark";
 const cols: [string, [string, string][]][] = [
   ["Product", [["Live scores", "/live"], ["Roles", "/#roles"], ["How it works", "/#journey"], ["Every sport", "/#collage"]]],
   ["Roles", [["Viewer", "/#roles"], ["Player", "/#roles"], ["Coordinator", "/#roles"], ["Admin", "/#roles"]]],
-  ["Account", [["Log in", "#"], ["Create account", "#"], ["Watch live", "/live"]]],
+  ["Account", [["Log in", "/login"], ["Create account", "/register"], ["Watch live", "/live"]]],
 ];
 
 export default function Footer() {

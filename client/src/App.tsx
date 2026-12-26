@@ -1,18 +1,70 @@
 import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { queryClient } from "./lib/queryClient";
 import Navbar from "./components/layout/Navbar";
 import Footer from "./components/layout/Footer";
+import ProtectedRoute from "./components/auth/ProtectedRoute";
+import PublicOnlyRoute from "./components/auth/PublicOnlyRoute";
+import RoleRoute from "./components/auth/RoleRoute";
 import HomePage from "./pages/HomePage";
 import LivePage from "./pages/LivePage";
+import LoginPage from "./pages/LoginPage";
+import RegisterPage from "./pages/RegisterPage";
+import SelectRolePage from "./pages/SelectRolePage";
+import WorkspacePlaceholderPage from "./pages/WorkspacePlaceholderPage";
+import { NotFoundPage } from "./pages/NotFoundPage";
+import { useAuthInit } from "./hooks/useAuthInit";
 import { useLenis } from "./hooks/useLenis.ts";
 
 function Shell() {
   useLenis();
+  useAuthInit();
+
   return (
     <>
       <Navbar />
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/live" element={<LivePage />} />
+
+        <Route element={<PublicOnlyRoute />}>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
+        </Route>
+
+        <Route element={<ProtectedRoute />}>
+          <Route path="/select-role" element={<SelectRolePage />} />
+
+          <Route element={<RoleRoute allowedRoles={["STUDENT"]} />}>
+            <Route
+              path="/student"
+              element={<WorkspacePlaceholderPage role="STUDENT" />}
+            />
+          </Route>
+
+          <Route element={<RoleRoute allowedRoles={["COORDINATOR"]} />}>
+            <Route
+              path="/coordinator"
+              element={<WorkspacePlaceholderPage role="COORDINATOR" />}
+            />
+          </Route>
+
+          <Route element={<RoleRoute allowedRoles={["ADMIN"]} />}>
+            <Route
+              path="/admin"
+              element={<WorkspacePlaceholderPage role="ADMIN" />}
+            />
+          </Route>
+
+          <Route element={<RoleRoute allowedRoles={["SUPER_ADMIN"]} />}>
+            <Route
+              path="/super-admin"
+              element={<WorkspacePlaceholderPage role="SUPER_ADMIN" />}
+            />
+          </Route>
+        </Route>
+
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
       <Footer />
     </>
@@ -21,8 +73,10 @@ function Shell() {
 
 export default function App() {
   return (
-    <BrowserRouter>
-      <Shell />
-    </BrowserRouter>
+    <QueryClientProvider client={queryClient}>
+      <BrowserRouter>
+        <Shell />
+      </BrowserRouter>
+    </QueryClientProvider>
   );
 }

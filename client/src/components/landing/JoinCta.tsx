@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom";
+
 export default function JoinCta() {
   return (
     <section className="pb-24">
@@ -11,8 +13,8 @@ export default function JoinCta() {
             where SportsHub goes next. Log in and bring your tournament with you.
           </p>
           <div className="flex flex-wrap justify-center gap-3.5">
-            <button className="btn btn-white">Log in</button>
-            <button className="btn btn-outline-w">Create account</button>
+            <Link to="/login" className="btn btn-white">Log in</Link>
+            <Link to="/register" className="btn btn-outline-w">Create account</Link>
           </div>
         </div>
       </div>

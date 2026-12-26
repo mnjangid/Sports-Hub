@@ -52,8 +52,8 @@ export default function Navbar() {
         </nav>
 
         <div className="flex items-center gap-2 max-md:hidden">
-          <button className="btn btn-ghost !px-4 !py-2.5">Log in</button>
-          <button className="btn btn-primary !px-4 !py-2.5">Get started</button>
+          <Link to="/login" className="btn btn-ghost !px-4 !py-2.5">Log in</Link>
+          <Link to="/register" className="btn btn-primary !px-4 !py-2.5">Get started</Link>
         </div>
       </div>
 
@@ -66,8 +66,8 @@ export default function Navbar() {
             </Link>
           ))}
           <div className="mt-2 flex gap-2 border-t border-line pt-3">
-            <button className="btn btn-ghost flex-1 border !border-line">Log in</button>
-            <button className="btn btn-primary flex-1">Get started</button>
+            <Link to="/login" onClick={() => setOpen(false)} className="btn btn-ghost flex-1 border !border-line">Log in</Link>
+            <Link to="/register" onClick={() => setOpen(false)} className="btn btn-primary flex-1">Get started</Link>
           </div>
         </div>
       )}
