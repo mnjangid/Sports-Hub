@@ -1,4 +1,4 @@
-import type { MatchSummary, TeamSummary, TournamentSummary } from "../../types/dashboard.ts";
+import type { MatchSummary, TeamSummary, TournamentSummary } from "../../types/dashboard";
 
 const card = "rounded-2xl border border-line bg-white p-[22px]";
 const heading = "mb-3.5 font-display text-base font-bold text-ink";
@@ -64,16 +64,7 @@ export function MyTeamCard({
 }: {
   team: TeamSummary | null; memberCount: number; liveCount: number; upcomingCount: number;
 }) {
-  if (!team) {
-    return (
-      <section className={card}>
-        <h2 className={heading}>My team</h2>
-        <p className="text-sm leading-relaxed text-secondary">
-          You are not in a team yet. When a coordinator adds you to a squad, it will show here.
-        </p>
-      </section>
-    );
-  }
+  if (!team) return null;
   const crest = team.name.split(" ")[0].slice(0, 3).toUpperCase();
   return (
     <section className={card}>

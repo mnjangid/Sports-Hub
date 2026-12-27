@@ -5,7 +5,7 @@ import LiveMatchCard from "../components/dashboard/LiveMatchCard";
 import {
   ComingUp, MyTeamCard, NoticesCard, RecordCard, TournamentSnapshot,
 } from "../components/dashboard/DashboardCards";
-import { fetchMatches, fetchMyTeam, fetchTournaments } from "../services/dashboardService.ts";
+import { fetchMatches, fetchMyTeam, fetchTournaments } from "../services/dashboardService";
 
 export default function StudentDashboardPage() {
   const { user } = useAppSelector((state) => state.auth);
