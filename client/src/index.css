@@ -134,3 +134,35 @@ em { font-style: italic; color: var(--color-primary); }
 ::-webkit-scrollbar-thumb:hover { background: var(--color-primary); }
 
 }
+
+/* Dashboard nav icon animations: each icon animates its own drawing on
+   hover (desktop) and on tap via .play (mobile bottom nav). */
+.dash-nav a svg, .dash-bottomnav a svg { overflow: visible; }
+.dash-nav a svg *, .dash-bottomnav a svg * { transform-origin: center; transform-box: fill-box; }
+.dash-nav a:nth-child(1):hover svg path:first-child,
+.dash-bottomnav a:nth-child(1).play svg path:first-child { stroke-dasharray: 40; animation: dash-draw .7s ease both; }
+.dash-nav a:nth-child(1):hover svg path:last-child { animation: dash-pop .5s .15s cubic-bezier(.34,1.56,.64,1) both; }
+@keyframes dash-draw { from { stroke-dashoffset: 40; } to { stroke-dashoffset: 0; } }
+@keyframes dash-pop { 0% { transform: scale(.4); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+.dash-nav a:nth-child(2):hover svg path,
+.dash-bottomnav a:nth-child(2).play svg path { animation: dash-spin .8s cubic-bezier(.4,0,.2,1) both; }
+.dash-nav a:nth-child(2):hover svg circle { animation: dash-ring .8s ease both; }
+@keyframes dash-spin { from { transform: rotate(0); } to { transform: rotate(360deg); } }
+@keyframes dash-ring { 0% { stroke-width: 2; } 40% { stroke-width: 3.4; } 100% { stroke-width: 2; } }
+.dash-nav a:nth-child(3):hover svg,
+.dash-bottomnav a:nth-child(3).play svg { animation: dash-trophy .7s cubic-bezier(.34,1.56,.64,1) both; }
+@keyframes dash-trophy { 0% { transform: translateY(0) rotate(0); } 35% { transform: translateY(-3.5px) rotate(-5deg); } 70% { transform: translateY(-2px) rotate(4deg); } 100% { transform: translateY(-2.5px) rotate(0); } }
+.dash-nav a:nth-child(4):hover svg circle,
+.dash-bottomnav a:nth-child(4).play svg circle { animation: dash-bounce .55s cubic-bezier(.34,1.56,.64,1) both; }
+.dash-nav a:nth-child(4):hover svg path { animation: dash-bounce .55s .1s cubic-bezier(.34,1.56,.64,1) both; }
+@keyframes dash-bounce { 0% { transform: translateY(0); } 45% { transform: translateY(-3px); } 100% { transform: translateY(0); } }
+/* Bell body stays still; only the pendulum (clapper) rings. */
+.dash-nav a:nth-child(5):hover svg path:last-child { animation: dash-clap .9s ease both; }
+@keyframes dash-clap { 0% { transform: translateX(0); } 20% { transform: translateX(3px); } 45% { transform: translateX(-3px); } 70% { transform: translateX(2px); } 88% { transform: translateX(-1px); } 100% { transform: translateX(0); } }
+.dash-nav a:nth-child(6):hover svg circle,
+.dash-bottomnav a:nth-child(5).play svg circle { animation: dash-nod .6s ease both; }
+.dash-nav a:nth-child(6):hover svg path { animation: dash-shoulders .6s .08s ease both; }
+@keyframes dash-nod { 0% { transform: translateY(0); } 35% { transform: translateY(2.6px); } 65% { transform: translateY(-1px); } 100% { transform: translateY(0); } }
+@keyframes dash-shoulders { 0% { transform: translateY(0); } 50% { transform: translateY(-2.2px); } 100% { transform: translateY(0); } }
+@keyframes dash-livepulse { 0% { box-shadow: 0 0 0 0 rgba(217,45,32,.35); } 70% { box-shadow: 0 0 0 7px rgba(217,45,32,0); } 100% { box-shadow: 0 0 0 0 rgba(217,45,32,0); } }
+.dash-live-dot { animation: dash-livepulse 1.6s infinite; }
