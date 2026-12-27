@@ -3,6 +3,53 @@ import { Link } from "react-router-dom";
 import { heroSlides } from "../../data/landing";
 import { scrollToTarget } from "../../hooks/useLenis.ts";
 
+function ScrollHint() {
+  const [visible, setVisible] = useState(true);
+
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onScroll = () => {
+      if (window.scrollY > 80) {
+        if (timer) clearTimeout(timer);
+        timer = null;
+        setVisible(false);
+      } else if (!timer) {
+        timer = setTimeout(() => setVisible(true), 5000);
+      }
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
+
+  return (
+    <button
+      type="button"
+      aria-label="Scroll to explore more"
+      onClick={() => scrollToTarget("#collage")}
+      className={`absolute bottom-[34px] left-1/2 z-[3] flex -translate-x-1/2 flex-col items-center gap-1.5 text-white transition-all duration-700 ${
+        visible ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-3.5 opacity-0"
+      }`}
+    >
+      <span className="text-[12.5px] font-semibold lowercase tracking-[.14em] opacity-90">
+        SCROLL TO EXPLORE
+      </span>
+      <svg
+        viewBox="0 0 24 24"
+        className="hero-scroll-arrow h-6 w-6 stroke-current drop-shadow-[0_4px_10px_rgba(0,0,0,.35)]"
+        fill="none"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M6 9l6 6 6-6" />
+      </svg>
+    </button>
+  );
+}
+
 export default function Hero() {
   const [active, setActive] = useState(0);
 
@@ -43,6 +90,7 @@ export default function Hero() {
           </button>
         </div>
       </div>
+      <ScrollHint />
     </section>
   );
 }

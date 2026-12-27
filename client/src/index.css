@@ -178,3 +178,12 @@ em { font-style: italic; color: var(--color-primary); }
 .dash-profile-btn.play svg path { animation: dash-shoulders .6s .08s ease both; }
 @keyframes dash-nod { 0% { transform: translateY(0); } 35% { transform: translateY(2.6px); } 65% { transform: translateY(-1px); } 100% { transform: translateY(0); } }
 @keyframes dash-shoulders { 0% { transform: translateY(0); } 50% { transform: translateY(-2.2px); } 100% { transform: translateY(0); } }
+
+/* Hero scroll hint arrow */
+.hero-scroll-arrow { animation: hero-scroll-arrow 2.4s cubic-bezier(.45,0,.2,1) infinite; }
+@keyframes hero-scroll-arrow {
+  0% { transform: translateY(-3px); opacity: .35; }
+  45% { transform: translateY(7px); opacity: 1; }
+  70% { transform: translateY(7px); opacity: 1; }
+  100% { transform: translateY(-3px); opacity: .35; }
+}
