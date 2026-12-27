@@ -3,7 +3,7 @@ import { useAppSelector } from "../store/hooks";
 import DashboardNav from "../components/dashboard/DashboardNav";
 import LiveMatchCard from "../components/dashboard/LiveMatchCard";
 import {
-  ComingUp, MyTeamCard, NoticesCard, RecordCard, TournamentSnapshot,
+  MatchList, MyTeamCard, NoticesCard, RecordCard, TournamentSnapshot,
 } from "../components/dashboard/DashboardCards";
 import { fetchMatches, fetchMyTeam, fetchTournaments } from "../services/dashboardService";
 
@@ -29,15 +29,20 @@ export default function StudentDashboardPage() {
   });
 
   const matches = matchesQuery.data ?? [];
-  const liveMatch = matches.find((m) => m.status === "LIVE");
   const myTeam = teamQuery.data?.team ?? null;
+  const isMine = (m: (typeof matches)[number]) =>
+    Boolean(myTeam && (m.teamAId === myTeam.id || m.teamBId === myTeam.id));
+  const myMatches = matches.filter(isMine);
+  const universityMatches = matches.filter((m) => !isMine(m));
+  const liveMatch =
+    myMatches.find((m) => m.status === "LIVE") ?? matches.find((m) => m.status === "LIVE");
   const firstName = user?.fullName?.split(" ")[0] ?? "there";
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
   return (
     <div className="min-h-screen bg-paper pt-[86px] max-md:pt-0">
-      <DashboardNav name={user?.fullName ?? "Student"} department={user?.department} />
+      <DashboardNav  />
       <main className="mx-auto w-full max-w-[1180px] px-[34px] pb-[60px] pt-[30px] max-md:px-4 max-md:pb-24 max-md:pt-5">
         <div className="mb-[22px] flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -45,7 +50,9 @@ export default function StudentDashboardPage() {
               {greeting}, {firstName}
             </h1>
             <p className="mt-1 text-secondary">
-              {liveMatch ? "Your team is playing right now." : "Here is what is happening in campus sport."}
+              {liveMatch && isMine(liveMatch)
+                ? "Your team is playing right now."
+                : "Here is what is happening in campus sport."}
             </p>
           </div>
           {liveMatch && (
@@ -72,7 +79,19 @@ export default function StudentDashboardPage() {
                   <p className="text-sm text-secondary">When a match goes live, the score will appear here.</p>
                 </section>
               )}
-              <ComingUp matches={matches} myTeamId={myTeam?.id} />
+              {myTeam && myMatches.length > 0 && (
+                <MatchList
+                  title="Your matches"
+                  matches={myMatches.filter((m) => m.id !== liveMatch?.id)}
+                  myTeamId={myTeam.id}
+                  emptyText="No other matches for your team yet."
+                />
+              )}
+              <MatchList
+                title="Around the university"
+                matches={universityMatches.filter((m) => m.id !== liveMatch?.id)}
+                emptyText="No other matches in the university right now."
+              />
               <NoticesCard />
             </div>
             <div className="flex flex-col gap-[18px]">

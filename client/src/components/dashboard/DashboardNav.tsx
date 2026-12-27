@@ -8,7 +8,6 @@ const links = [
   { label: "Tournaments", to: "/student/tournaments", icon: <><path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z" /><path d="M7 6H4a2 2 0 0 0 2 4h1M17 6h3a2 2 0 0 1-2 4h-1" /></> },
   { label: "My Team", to: "/student/team", icon: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.4 3.4-5 6.5-5s5.7 1.6 6.5 5" /><path d="M16 5.5a3.5 3.5 0 0 1 0 6M18.5 15.4c1.6.7 2.7 2.2 3 4.6" /></> },
   { label: "Notices", to: "/student/notices", icon: <><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8" /><path d="M10.3 21a2 2 0 0 0 3.4 0" /></> },
-  { label: "Profile", to: "/student/profile", icon: <><circle cx="12" cy="8" r="4" /><path d="M4 21c.9-3.8 4-5.5 8-5.5s7.1 1.7 8 5.5" /></> },
 ];
 
 function Icon({ children, className }: { children: React.ReactNode; className: string }) {
@@ -19,9 +18,14 @@ function Icon({ children, className }: { children: React.ReactNode; className: s
   );
 }
 
-export default function DashboardNav({ name, department }: { name: string; department?: string | null }) {
+export default function DashboardNav() {
   const [playKey, setPlayKey] = useState("");
-  const initials = name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+  const profileIcon = (
+    <>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21c.9-3.8 4-5.5 8-5.5s7.1 1.7 8 5.5" />
+    </>
+  );
 
   return (
     <>
@@ -49,36 +53,47 @@ export default function DashboardNav({ name, department }: { name: string; depar
               </NavLink>
             ))}
           </nav>
-          <div className="flex items-center gap-2.5">
-            <span className="flex h-[38px] w-[38px] items-center justify-center rounded-full bg-soft text-sm font-extrabold text-primary">
-              {initials}
-            </span>
-            <div className="leading-tight">
-              <b className="block text-sm text-ink">{name}</b>
-              <span className="text-[12.5px] text-muted">{department ? `${department} · ` : ""}Student</span>
-            </div>
-          </div>
+          <Link
+            to="/student/profile"
+            aria-label="Profile"
+            title="Profile"
+            className="dash-profile-btn flex h-[42px] w-[42px] shrink-0 items-center justify-center rounded-full border border-line bg-soft text-primary"
+          >
+            <Icon className="h-5 w-5 stroke-current">{profileIcon}</Icon>
+          </Link>
         </div>
       </header>
 
-      {/* Mobile: floating bottom nav only, tap plays the icon animation. */}
+      {/* Mobile: bottom nav, icons only. */}
       <nav className="dash-bottomnav fixed inset-x-3 bottom-3 z-[60] hidden justify-around rounded-[18px] border border-line bg-white/90 p-2 shadow-menu backdrop-blur-xl max-md:flex">
         {links.filter((l) => l.label !== "Notices").map((l) => (
           <NavLink
             key={l.label}
             to={l.to}
+            aria-label={l.label}
             end={l.to === "/student"}
             onClick={() => setPlayKey(`${l.label}-${Date.now()}`)}
             className={({ isActive }) =>
-              `flex flex-col items-center gap-[3px] rounded-xl px-2.5 py-1.5 text-[11px] font-bold ${
+              `flex items-center justify-center rounded-xl px-3.5 py-2.5 ${
                 isActive ? "bg-soft text-primary" : "text-secondary"
               } ${playKey.startsWith(l.label) ? "play" : ""}`
             }
           >
-            <Icon className="h-5 w-5 stroke-current">{l.icon}</Icon>
-            {l.label.replace(" Scores", "").replace("Tournaments", "Cups").replace("My Team", "Team")}
+            <Icon className="h-[22px] w-[22px] stroke-current">{l.icon}</Icon>
           </NavLink>
         ))}
+        <NavLink
+          to="/student/profile"
+          aria-label="Profile"
+          onClick={() => setPlayKey(`Profile-${Date.now()}`)}
+          className={({ isActive }) =>
+            `dash-profile-btn flex items-center justify-center rounded-xl px-3.5 py-2.5 ${
+              isActive ? "bg-soft text-primary" : "text-secondary"
+            } ${playKey.startsWith("Profile") ? "play" : ""}`
+          }
+        >
+          <Icon className="h-[22px] w-[22px] stroke-current">{profileIcon}</Icon>
+        </NavLink>
       </nav>
     </>
   );

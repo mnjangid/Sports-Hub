@@ -23,25 +23,39 @@ const when = (m: MatchSummary) =>
     ? new Date(m.scheduledAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })
     : "";
 
-export function ComingUp({ matches, myTeamId }: { matches: MatchSummary[]; myTeamId?: string }) {
-  const upcoming = matches.filter((m) => m.status === "SCHEDULED").slice(0, 2);
-  const results = matches.filter((m) => m.status === "COMPLETED").slice(0, 1);
+export function MatchList({
+  title, matches, myTeamId, emptyText,
+}: {
+  title: string; matches: MatchSummary[]; myTeamId?: string; emptyText: string;
+}) {
+  const live = matches.filter((m) => m.status === "LIVE");
+  const upcoming = matches.filter((m) => m.status === "SCHEDULED");
+  const results = matches.filter((m) => m.status === "COMPLETED");
+  const shown = [...live, ...upcoming, ...results].slice(0, 5);
   return (
     <section className={card}>
-      <h2 className={heading}>Coming up for you</h2>
-      {upcoming.length === 0 && results.length === 0 && (
-        <p className="text-sm text-secondary">No fixtures yet. New matches will appear here.</p>
-      )}
-      {upcoming.map((m) => (
+      <h2 className={heading}>{title}</h2>
+      {shown.length === 0 && <p className="text-sm text-secondary">{emptyText}</p>}
+      {shown.map((m) => (
         <Row
           key={m.id}
           title={matchTitle(m)}
-          sub={`${when(m)}${m.venue ? ` · ${m.venue}` : ""} · ${m.tournament?.name ?? ""}`}
-          badge={myTeamId && (m.teamAId === myTeamId || m.teamBId === myTeamId) ? "Your match" : "Fixture"}
+          sub={
+            m.status === "COMPLETED"
+              ? m.resultDescription ?? "Completed"
+              : `${when(m)}${m.venue ? ` · ${m.venue}` : ""} · ${m.tournament?.name ?? ""}`
+          }
+          badge={
+            m.status === "LIVE"
+              ? "Live"
+              : m.status === "COMPLETED"
+                ? "Result"
+                : myTeamId && (m.teamAId === myTeamId || m.teamBId === myTeamId)
+                  ? "Your match"
+                  : "Fixture"
+          }
+          grey={m.status === "COMPLETED"}
         />
-      ))}
-      {results.map((m) => (
-        <Row key={m.id} title={matchTitle(m)} sub={m.resultDescription ?? "Completed"} badge="Result" grey />
       ))}
     </section>
   );

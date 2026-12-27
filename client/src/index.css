@@ -166,3 +166,15 @@ em { font-style: italic; color: var(--color-primary); }
 @keyframes dash-shoulders { 0% { transform: translateY(0); } 50% { transform: translateY(-2.2px); } 100% { transform: translateY(0); } }
 @keyframes dash-livepulse { 0% { box-shadow: 0 0 0 0 rgba(217,45,32,.35); } 70% { box-shadow: 0 0 0 7px rgba(217,45,32,0); } 100% { box-shadow: 0 0 0 0 rgba(217,45,32,0); } }
 .dash-live-dot { animation: dash-livepulse 1.6s infinite; }
+
+
+
+/* Profile circle icon animation */
+.dash-profile-btn svg circle,
+.dash-profile-btn svg path { transform-box: fill-box; transform-origin: center; }
+.dash-profile-btn:hover svg circle,
+.dash-profile-btn.play svg circle { animation: dash-nod .6s ease both; }
+.dash-profile-btn:hover svg path,
+.dash-profile-btn.play svg path { animation: dash-shoulders .6s .08s ease both; }
+@keyframes dash-nod { 0% { transform: translateY(0); } 35% { transform: translateY(2.6px); } 65% { transform: translateY(-1px); } 100% { transform: translateY(0); } }
+@keyframes dash-shoulders { 0% { transform: translateY(0); } 50% { transform: translateY(-2.2px); } 100% { transform: translateY(0); } }
