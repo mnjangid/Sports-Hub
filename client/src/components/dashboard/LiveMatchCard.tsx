@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import type { MatchSummary } from "../../types/dashboard";
+import type { MatchSummary } from "../../types/dashboard.ts";
 
 const overs = (balls: number) => `${Math.floor(balls / 6)}.${balls % 6}`;
 
