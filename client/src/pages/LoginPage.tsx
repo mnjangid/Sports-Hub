@@ -87,10 +87,10 @@ export default function LoginPage() {
               to="/"
               className="mx-auto mb-4 inline-flex items-center justify-center gap-2.5"
             >
-              <LogoMark className="h-10 w-10" />
+              {/* <LogoMark className="h-10 w-10" />
               <span className="font-display text-xl font-extrabold text-ink">
                 SportsHub
-              </span>
+              </span> */}
             </Link>
             <h1 className="font-display text-[clamp(26px,3.2vw,32px)] font-extrabold leading-tight text-ink">
               Welcome <em className="text-primary">back.</em>

@@ -108,7 +108,7 @@ export default function RegisterPage() {
       <div className="w-full max-w-[480px]">
         <div className="card shadow-card">
           <div className="mb-7 text-center">
-            <Link
+            {/* <Link
               to="/"
               className="mx-auto mb-4 inline-flex items-center justify-center gap-2.5"
             >
@@ -116,7 +116,7 @@ export default function RegisterPage() {
               <span className="font-display text-xl font-extrabold text-ink">
                 SportsHub
               </span>
-            </Link>
+            </Link> */}
             <h1 className="font-display text-[clamp(26px,3.2vw,32px)] font-extrabold leading-tight text-ink">
               Create your <em className="text-primary">account.</em>
             </h1>

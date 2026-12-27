@@ -16,6 +16,7 @@ import StudentDashboardPage from "./pages/StudentDashboardPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { useAuthInit } from "./hooks/useAuthInit";
 import { useLenis } from "./hooks/useLenis.ts";
+import StudentProfilePage from "./pages/StudentProfilePage";
 
 function Shell() {
   useLenis();
@@ -41,6 +42,10 @@ function Shell() {
 
           <Route element={<RoleRoute allowedRoles={["STUDENT"]} />}>
             <Route path="/student" element={<StudentDashboardPage />} />
+            <Route element={<RoleRoute allowedRoles={["STUDENT"]} />}>
+                <Route path="/student" element={<StudentDashboardPage />} />
+                  <Route path="/student/profile" element={<StudentProfilePage />} />
+                </Route>
           </Route>
 
           <Route element={<RoleRoute allowedRoles={["COORDINATOR"]} />}>
