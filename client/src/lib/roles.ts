@@ -84,6 +84,21 @@ export function canAccessPath(roles: readonly string[], pathname: string): boole
   return roles.includes(requiredRole);
 }
 
+export const ROLE_PRIORITY: readonly UserRoleName[] = [
+  "SUPER_ADMIN",
+  "ADMIN",
+  "COORDINATOR",
+  "STUDENT",
+] as const;
+
+export function getPrimaryRole(
+  roles: readonly string[] | undefined,
+): UserRoleName | null {
+  const validRoles = getValidRoles(roles);
+  return ROLE_PRIORITY.find((role) => validRoles.includes(role)) ?? null;
+}
+
+
 export function getPostAuthRedirect(
   user: AuthUser,
   activeRole: UserRoleName | null,
@@ -102,13 +117,6 @@ export function getPostAuthRedirect(
     return fromPath;
   }
 
-  if (validRoles.length === 1) {
-    return ROLE_ROUTES[validRoles[0]];
-  }
-
-  if (activeRole && validRoles.includes(activeRole)) {
-    return ROLE_ROUTES[activeRole];
-  }
-
-  return "/select-role";
+  const primaryRole = getPrimaryRole(validRoles);
+  return primaryRole ? ROLE_ROUTES[primaryRole] : null;
 }

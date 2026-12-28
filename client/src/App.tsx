@@ -17,13 +17,22 @@ import { NotFoundPage } from "./pages/NotFoundPage";
 import { useAuthInit } from "./hooks/useAuthInit";
 import { useLenis } from "./hooks/useLenis.ts";
 import StudentProfilePage from "./pages/StudentProfilePage";
+import CoordinatorLayout from "./components/coordinator/CoordinatorLayout";
+import CoordinatorOverviewPage from "./pages/coordinator/CoordinatorOverviewPage";
+import CoordinatorMatchesPage from "./pages/coordinator/CoordinatorMatchesPage";
+import CoordinatorCreateMatchPage from "./pages/coordinator/CoordinatorCreateMatchPage";
+import CoordinatorLiveScoringPage from "./pages/coordinator/CoordinatorLiveScoringPage";
+import CoordinatorTeamsPage from "./pages/coordinator/CoordinatorTeamsPage";
+import CoordinatorProfilePage from "./pages/coordinator/CoordinatorProfilePage";
+import AboutPage from "./pages/AboutPage";
 
 function Shell() {
   useLenis();
   useAuthInit();
 
   const { pathname } = useLocation();
-  const isDashboard = pathname.startsWith("/student");
+  const isDashboard =
+    pathname.startsWith("/student") || pathname.startsWith("/coordinator");
 
   return (
     <>
@@ -31,6 +40,7 @@ function Shell() {
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/live" element={<LivePage />} />
+        <Route path="/about" element={<AboutPage />} />
 
         <Route element={<PublicOnlyRoute />}>
           <Route path="/login" element={<LoginPage />} />
@@ -45,14 +55,19 @@ function Shell() {
             <Route element={<RoleRoute allowedRoles={["STUDENT"]} />}>
                 <Route path="/student" element={<StudentDashboardPage />} />
                   <Route path="/student/profile" element={<StudentProfilePage />} />
+                  <Route path="/student/live" element={<LivePage />} />
                 </Route>
           </Route>
 
           <Route element={<RoleRoute allowedRoles={["COORDINATOR"]} />}>
-            <Route
-              path="/coordinator"
-              element={<WorkspacePlaceholderPage role="COORDINATOR" />}
-            />
+            <Route path="/coordinator" element={<CoordinatorLayout />}>
+              <Route index element={<CoordinatorOverviewPage />} />
+              <Route path="matches" element={<CoordinatorMatchesPage />} />
+              <Route path="create-match" element={<CoordinatorCreateMatchPage />} />
+              <Route path="live-scoring" element={<CoordinatorLiveScoringPage />} />
+              <Route path="teams" element={<CoordinatorTeamsPage />} />
+              <Route path="profile" element={<CoordinatorProfilePage />} />
+            </Route>
           </Route>
 
           <Route element={<RoleRoute allowedRoles={["ADMIN"]} />}>

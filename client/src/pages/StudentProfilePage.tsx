@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { logout, syncUser } from "../store/slices/authSlice";
 import DashboardNav from "../components/dashboard/DashboardNav";
+import WorkspaceSwitch from "../components/auth/WorkspaceSwitch";
 
 const input =
   "w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-[15px] text-ink outline-none transition focus:border-primary focus:ring-4 focus:ring-soft";
@@ -130,11 +131,11 @@ export default function StudentProfilePage() {
             </div>
           </form>
         </section>
-
+        <WorkspaceSwitch currentRole="STUDENT" className="mt-12" />
         <button
           type="button"
           onClick={handleLogout}
-          className="mt-[18px] w-full rounded-2xl border border-line bg-white py-3.5 font-bold text-live transition hover:bg-subtle"
+          className="mt-3.5 w-full rounded-2xl border border-line bg-white py-3.5 font-bold text-live transition hover:bg-subtle"
         >
           Log out
         </button>
