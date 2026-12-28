@@ -53,6 +53,7 @@ function Shell() {
             <Route element={<RoleRoute allowedRoles={["STUDENT"]} />}>
                 <Route path="/student" element={<StudentDashboardPage />} />
                   <Route path="/student/profile" element={<StudentProfilePage />} />
+                  <Route path="/student/live" element={<LivePage />} />
                 </Route>
           </Route>
 

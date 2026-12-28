@@ -5,6 +5,8 @@ import {
 } from "../services/scoreEventService.js";
 import { AppError } from "../utils/appError.js";
 import { requireValidUuid } from "../utils/validation.js";
+import { prisma } from "../db/prisma.js";
+import { broadcastToMatch } from "../websocket/matchRooms.js";
 
 export async function createScoreEventController(
   req: Request,
@@ -13,7 +15,17 @@ export async function createScoreEventController(
 ) {
   try {
     const result = await createScoreEvent(req.body);
-
+    
+    const innings = await prisma.innings.findUnique({
+      where: { id: req.body.inningsId },
+      select: { matchId: true },
+    });
+    if (innings) {
+      broadcastToMatch(innings.matchId, {
+        type: "SCORE_UPDATED",
+        matchId: innings.matchId,
+      });
+    }
     return res.status(201).json({
       success: true,
       message: "Score event created successfully.",

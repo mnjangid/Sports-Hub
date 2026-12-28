@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAppSelector } from "../store/hooks";
 import DashboardNav from "../components/dashboard/DashboardNav";
 import LiveMatchCard from "../components/dashboard/LiveMatchCard";
@@ -6,10 +6,12 @@ import {
   MatchList, MyTeamCard, NoticesCard, RecordCard, TournamentSnapshot,
 } from "../components/dashboard/DashboardCards";
 import { fetchMatches, fetchMyTeam, fetchTournaments } from "../services/dashboardService";
+import { useMatchSocket } from "../hooks/useMatchSocket";
 
 export default function StudentDashboardPage() {
   const { user } = useAppSelector((state) => state.auth);
   const universityId = user?.universityId ?? "";
+  const queryClient = useQueryClient();
 
   const matchesQuery = useQuery({
     queryKey: ["dashboard-matches", universityId],
@@ -28,6 +30,16 @@ export default function StudentDashboardPage() {
     enabled: Boolean(universityId),
   });
 
+  useMatchSocket(
+    (matchesQuery.data ?? [])
+      .filter((m) => m.status === "LIVE")
+      .map((m) => m.id),
+    () =>
+      queryClient.invalidateQueries({
+        queryKey: ["dashboard-matches", universityId],
+      }),
+  );
+
   const matches = matchesQuery.data ?? [];
   const myTeam = teamQuery.data?.team ?? null;
   const isMine = (m: (typeof matches)[number]) =>
@@ -42,7 +54,7 @@ export default function StudentDashboardPage() {
 
   return (
     <div className="min-h-screen bg-paper pt-[86px] max-md:pt-0">
-      <DashboardNav  />
+      <DashboardNav />
       <main className="mx-auto w-full max-w-[1180px] px-[34px] pb-[60px] pt-[30px] max-md:px-4 max-md:pb-24 max-md:pt-5">
         <div className="mb-[22px] flex flex-wrap items-end justify-between gap-4">
           <div>

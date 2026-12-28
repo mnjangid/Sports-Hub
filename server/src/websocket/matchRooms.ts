@@ -45,3 +45,13 @@ export function removeSocketFromAllRooms(socket: WebSocket) {
     }
   }
 }
+
+
+export function broadcastToMatch(matchId: string, payload: unknown) {
+  const room = matchRooms.get(matchId);
+  if (!room) return;
+  const message = JSON.stringify(payload);
+  for (const socket of room) {
+    if (socket.readyState === socket.OPEN) socket.send(message);
+  }
+}
