@@ -24,6 +24,7 @@ import CoordinatorCreateMatchPage from "./pages/coordinator/CoordinatorCreateMat
 import CoordinatorLiveScoringPage from "./pages/coordinator/CoordinatorLiveScoringPage";
 import CoordinatorTeamsPage from "./pages/coordinator/CoordinatorTeamsPage";
 import CoordinatorProfilePage from "./pages/coordinator/CoordinatorProfilePage";
+import AboutPage from "./pages/AboutPage";
 
 function Shell() {
   useLenis();
@@ -39,6 +40,7 @@ function Shell() {
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/live" element={<LivePage />} />
+        <Route path="/about" element={<AboutPage />} />
 
         <Route element={<PublicOnlyRoute />}>
           <Route path="/login" element={<LoginPage />} />

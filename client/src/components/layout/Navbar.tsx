@@ -5,9 +5,8 @@ import LogoMark from "./LogoMark";
 
 const links = [
   { label: "Live Scores", to: "/live" },
-  { label: "Roles", to: "/#roles" },
-  { label: "How it works", to: "#" },
   { label: "Contact Us", to: "#" },
+  { label: "About SportsHub", to: "/about" },
 ];
 
 export default function Navbar() {
@@ -44,8 +43,10 @@ export default function Navbar() {
           {links.map((l) => (
             <NavLink key={l.label} to={l.to} onClick={go(l.to)}
               className={({ isActive }) =>
-                `rounded-full px-4 py-2 text-[15px] font-semibold transition-all duration-300 hover:bg-white  hover:shadow-[0_2px_10px_rgba(21,94,239,.16)] ${
-                  isActive && l.to === "/live" ? "bg-white text-primary shadow" : "text-body"}`}>
+                `rounded-full px-4 py-2 text-[15px] font-semibold transition-all duration-300 hover:bg-white hover:shadow-[0_2px_10px_rgba(21,94,239,.16)] ${
+                  isActive && l.to.startsWith("/") && l.to !== "/"
+                    ? "bg-white text-primary shadow"
+                    : "text-body"}`}>
               {l.label}
             </NavLink>
           ))}
@@ -60,10 +61,14 @@ export default function Navbar() {
       {open && (
         <div className="absolute inset-x-3 top-[70px] rounded-2xl border border-line bg-white p-3 shadow-menu md:hidden">
           {links.map((l) => (
-            <Link key={l.label} to={l.to} onClick={go(l.to)}
-              className="block rounded-xl px-4 py-3 font-semibold text-ink transition-colors duration-300 hover:bg-selected hover:text-primary">
+            <NavLink key={l.label} to={l.to} onClick={go(l.to)}
+              className={({ isActive }) =>
+                `block rounded-xl px-4 py-3 font-semibold transition-colors duration-300 hover:bg-soft hover:text-primary ${
+                  isActive && l.to.startsWith("/") && l.to !== "/"
+                    ? "bg-soft text-primary"
+                    : "text-ink"}`}>
               {l.label}
-            </Link>
+            </NavLink>
           ))}
           <div className="mt-2 flex gap-2 border-t border-line pt-3">
             <Link to="/login" onClick={() => setOpen(false)} className="btn btn-ghost flex-1 border !border-line">Log in</Link>
