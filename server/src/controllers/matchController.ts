@@ -361,8 +361,16 @@ export async function updateMatch(
   try {
     const id = requireValidUuid(req.params.id, "id");
 
-    const { venue, scheduledAt, status, winnerTeamId, resultDescription } =
-      req.body;
+    const {
+      venue,
+      scheduledAt,
+      status,
+      winnerTeamId,
+      resultDescription,
+      tossWinnerTeamId,
+      tossDecision,
+      totalOvers,
+    } = req.body;
 
     const validWinnerTeamId =
       winnerTeamId !== undefined && winnerTeamId !== null
@@ -424,6 +432,9 @@ export async function updateMatch(
       ...(status !== undefined && { status: status as MatchStatus }),
       ...(validWinnerTeamId !== undefined && { winnerTeamId: validWinnerTeamId }),
       ...(resultDescription !== undefined && { resultDescription }),
+      ...(tossWinnerTeamId !== undefined && { tossWinnerTeamId }),
+      ...(tossDecision !== undefined && { tossDecision }),
+      ...(totalOvers !== undefined && { totalOvers }),
     });
 
     res.status(200).json({ success: true, data: updated });

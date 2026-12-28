@@ -26,6 +26,9 @@ type UpdateMatchInput = {
   status?: MatchStatus;
   winnerTeamId?: string | null;
   resultDescription?: string | null;
+  tossWinnerTeamId?: string | null; 
+  tossDecision?: string | null; 
+  totalOvers?: number | null;
 };
 
 export async function createMatch(input: CreateMatchInput) {
@@ -224,6 +227,13 @@ export async function updateMatch(
   if (input.resultDescription !== undefined) {
     data.resultDescription = input.resultDescription;
   }
+  if (input.tossWinnerTeamId !== undefined) {
+  data.tossWinnerTeamId = input.tossWinnerTeamId;
+  }
+  if (input.tossDecision !== undefined) {
+    data.tossDecision = input.tossDecision;
+  }
+  if (input.totalOvers !== undefined) data.totalOvers = input.totalOvers;
 
   return prisma.match.update({
     where: { id },

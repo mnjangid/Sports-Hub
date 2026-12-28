@@ -346,6 +346,9 @@ model Match {
   scheduledAt       DateTime?   @db.Timestamptz(3)
   status            MatchStatus @default(SCHEDULED)
   winnerTeamId      String?     @db.Uuid
+  tossWinnerTeamId  String?     @db.Uuid
+  tossDecision      String?
+  totalOvers        Int?
   resultDescription String?
   createdAt         DateTime    @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime    @updatedAt @db.Timestamptz(3)
