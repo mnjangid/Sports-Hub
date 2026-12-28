@@ -1,5 +1,5 @@
 
-import type WebSocket from "ws";
+import WebSocket from "ws";
 
 // Each match has a Set of connected WebSocket clients.
 const matchRooms = new Map<string, Set<WebSocket>>();
@@ -46,12 +46,18 @@ export function removeSocketFromAllRooms(socket: WebSocket) {
   }
 }
 
-
-export function broadcastToMatch(matchId: string, payload: unknown) {
+export function broadcastToMatch(matchId: string, payload: object) {
   const room = matchRooms.get(matchId);
-  if (!room) return;
+
+  if (!room) {
+    return;
+  }
+
   const message = JSON.stringify(payload);
+
   for (const socket of room) {
-    if (socket.readyState === socket.OPEN) socket.send(message);
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(message);
+    }
   }
 }
