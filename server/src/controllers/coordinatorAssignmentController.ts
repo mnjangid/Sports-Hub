@@ -2,6 +2,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { assignCoordinatorToSport } from "../services/coordinatorAssignmentService.js";
 import { requireValidUuid } from "../utils/validation.js";
+import { prisma } from "../db/prisma.js";
 
 export async function assignCoordinator(
   req: Request,
@@ -65,6 +66,31 @@ export async function assignCoordinator(
       }
     }
 
+    next(error);
+  }
+}
+
+
+export async function getMyAssignments(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const authUser = res.locals.authUser;
+    if (!authUser?.userId) {
+      res.status(403).json({ success: false, message: "Login required." });
+      return;
+    }
+
+    const assignments = await prisma.coordinatorAssignment.findMany({
+      where: { userId: authUser.userId, status: "ACTIVE" },
+      include: { sport: { select: { id: true, name: true } } },
+      orderBy: { assignedAt: "asc" },
+    });
+
+    res.json({ success: true, data: assignments });
+  } catch (error) {
     next(error);
   }
 }
