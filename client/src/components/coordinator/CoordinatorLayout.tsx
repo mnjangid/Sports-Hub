@@ -5,6 +5,7 @@ import LogoMark from "../layout/LogoMark";
 import { getValidRoles } from "../../lib/roles";
 import { useAppDispatch, useAppSelector } from "../../store/hooks";
 import { logout } from "../../store/slices/authSlice";
+import WorkspaceSwitch from "../auth/WorkspaceSwitch";
 
 interface NavItem {
   label: string;
@@ -171,15 +172,7 @@ export default function CoordinatorLayout() {
       </div>
 
       <div className="space-y-2 border-t border-line pt-4">
-        {validRoles.length > 1 && (
-          <Link
-            to="/select-role"
-            onClick={() => setSidebarOpen(false)}
-            className="flex w-full items-center justify-center rounded-xl border border-line bg-white px-3 py-2 text-xs font-bold text-ink transition hover:bg-subtle"
-          >
-            Switch workspace
-          </Link>
-        )}
+        <WorkspaceSwitch currentRole="COORDINATOR" />
         <button
           type="button"
           onClick={handleLogout}
