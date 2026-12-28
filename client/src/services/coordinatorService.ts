@@ -79,3 +79,48 @@ export async function fetchMyAssignments(): Promise<MyAssignment[]> {
   );
   return data.data ?? [];
 }
+
+
+export interface SquadPlayer {
+  userId: string;
+  user: { id: string; fullName: string };
+}
+
+export async function fetchSquad(
+  universityId: string,
+  teamId: string,
+): Promise<SquadPlayer[]> {
+  const { data } = await api.get<ApiResponse<SquadPlayer[]>>(
+    "/team-memberships",
+    { params: { universityId, teamId, status: "ACTIVE" } },
+  );
+  return data.data ?? [];
+}
+
+export async function updateMatch(
+  matchId: string,
+  input: Record<string, unknown>,
+) {
+  const { data } = await api.patch(`/matches/${matchId}`, input);
+  return data.data;
+}
+
+export async function createInnings(input: {
+  matchId: string;
+  inningsNumber: number;
+  battingTeamId: string;
+  bowlingTeamId: string;
+}) {
+  const { data } = await api.post("/innings", input);
+  return data.data;
+}
+
+export async function updateInningsStatus(inningsId: string, status: string) {
+  const { data } = await api.patch(`/innings/${inningsId}`, { status });
+  return data.data;
+}
+
+export async function createScoreEvent(input: Record<string, unknown>) {
+  const { data } = await api.post("/score-events", input);
+  return data.data;
+}
