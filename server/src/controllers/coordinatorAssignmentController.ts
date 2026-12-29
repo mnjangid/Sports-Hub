@@ -1,6 +1,6 @@
 
 import type { Request, Response, NextFunction } from "express";
-import { assignCoordinatorToSport } from "../services/coordinatorAssignmentService.js";
+import { assignCoordinatorToSport, getUniversityCoordinatorAssignments } from "../services/coordinatorAssignmentService.js";
 import { requireValidUuid } from "../utils/validation.js";
 import { prisma } from "../db/prisma.js";
 
@@ -90,6 +90,37 @@ export async function getMyAssignments(
     });
 
     res.json({ success: true, data: assignments });
+  } catch (error) {
+    next(error);
+  }
+}
+
+
+export async function getUniversityAssignments(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const authUser = res.locals.authUser;
+
+    if (!authUser?.userId || !authUser?.universityId) {
+      res.status(403).json({
+        success: false,
+        message: "A valid university context is required.",
+      });
+      return;
+    }
+
+    const assignments = await getUniversityCoordinatorAssignments(
+      authUser.universityId,
+    );
+
+    res.status(200).json({
+      success: true,
+      message: "Coordinator assignments fetched successfully.",
+      data: assignments,
+    });
   } catch (error) {
     next(error);
   }

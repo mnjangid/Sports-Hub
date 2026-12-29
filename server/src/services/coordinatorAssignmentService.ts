@@ -100,3 +100,48 @@ export async function assignCoordinatorToSport(
     }
   });
 }
+
+
+export async function getUniversityCoordinatorAssignments(
+  universityId: string,
+) {
+  return prisma.coordinatorAssignment.findMany({
+    where: {
+      status: "ACTIVE",
+
+      sport: {
+        is: {
+          universityId,
+        },
+      },
+
+      coordinator: {
+        is: {
+          universityId,
+        },
+      },
+    },
+
+    include: {
+      coordinator: {
+        select: {
+          id: true,
+          fullName: true,
+          email: true,
+          status: true,
+        },
+      },
+
+      sport: {
+        select: {
+          id: true,
+          name: true,
+        },
+      },
+    },
+
+    orderBy: {
+      assignedAt: "desc",
+    },
+  });
+}

@@ -1,6 +1,6 @@
 
 import { Router } from "express";
-import { assignCoordinator, getMyAssignments } from "../controllers/coordinatorAssignmentController.js";
+import { assignCoordinator, getMyAssignments, getUniversityAssignments } from "../controllers/coordinatorAssignmentController.js";
 import { authMiddleware } from "../middlewares/authMiddleware.js";
 import { requireRole } from "../middlewares/roleMiddleware.js";
 
@@ -14,5 +14,10 @@ router.post(
   requireRole("ADMIN"),
   assignCoordinator,
 );
-
+router.get(
+  "/",
+  authMiddleware,
+  requireRole("ADMIN"),
+  getUniversityAssignments,
+);
 export default router;
