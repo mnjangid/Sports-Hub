@@ -1,6 +1,6 @@
 
 import type { Request, Response, NextFunction } from "express";
-import { assignCoordinatorToSport } from "../services/coordinatorAssignmentService.js";
+import { assignCoordinatorToSport, getUniversityCoordinatorAssignments, deactivateCoordinatorAssignment } from "../services/coordinatorAssignmentService.js";
 import { requireValidUuid } from "../utils/validation.js";
 import { prisma } from "../db/prisma.js";
 
@@ -91,6 +91,95 @@ export async function getMyAssignments(
 
     res.json({ success: true, data: assignments });
   } catch (error) {
+    next(error);
+  }
+}
+
+
+export async function getUniversityAssignments(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const authUser = res.locals.authUser;
+
+    if (!authUser?.userId || !authUser?.universityId) {
+      res.status(403).json({
+        success: false,
+        message: "A valid university context is required.",
+      });
+      return;
+    }
+
+    const assignments = await getUniversityCoordinatorAssignments(
+      authUser.universityId,
+    );
+
+    res.status(200).json({
+      success: true,
+      message: "Coordinator assignments fetched successfully.",
+      data: assignments,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function deactivateCoordinator(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const authUser = res.locals.authUser;
+
+    if (!authUser?.userId || !authUser?.universityId) {
+      res.status(403).json({
+        success: false,
+        message: "A valid university context is required.",
+      });
+      return;
+    }
+
+    const assignmentId = requireValidUuid(
+      req.params.id,
+      "assignmentId",
+    );
+
+    const assignment = await deactivateCoordinatorAssignment(
+      assignmentId,
+      authUser.universityId,
+    );
+
+    res.status(200).json({
+      success: true,
+      message: "Coordinator assignment deactivated successfully.",
+      data: assignment,
+    });
+  } catch (error) {
+    if (error instanceof Error) {
+      const knownErrors: Record<
+        string,
+        { status: number; message: string }
+      > = {
+        ASSIGNMENT_NOT_FOUND: {
+          status: 404,
+          message: "Active coordinator assignment not found.",
+        },
+      };
+
+      const knownError = knownErrors[error.message];
+
+      if (knownError) {
+        res.status(knownError.status).json({
+          success: false,
+          message: knownError.message,
+        });
+        return;
+      }
+    }
+
     next(error);
   }
 }

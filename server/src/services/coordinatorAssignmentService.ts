@@ -100,3 +100,124 @@ export async function assignCoordinatorToSport(
     }
   });
 }
+
+
+export async function getUniversityCoordinatorAssignments(
+  universityId: string,
+) {
+  return prisma.coordinatorAssignment.findMany({
+    where: {
+      status: "ACTIVE",
+
+      sport: {
+        is: {
+          universityId,
+        },
+      },
+
+      coordinator: {
+        is: {
+          universityId,
+        },
+      },
+    },
+
+    include: {
+      coordinator: {
+        select: {
+          id: true,
+          fullName: true,
+          email: true,
+          status: true,
+        },
+      },
+
+      sport: {
+        select: {
+          id: true,
+          name: true,
+        },
+      },
+    },
+
+    orderBy: {
+      assignedAt: "desc",
+    },
+  });
+}
+
+export async function deactivateCoordinatorAssignment(
+  assignmentId: string,
+  universityId: string,
+) {
+  return prisma.$transaction(async (tx) => {
+    // 1. Find an active assignment belonging to this university.
+    const assignment = await tx.coordinatorAssignment.findFirst({
+      where: {
+        id: assignmentId,
+        status: "ACTIVE",
+        sport: {
+          is: {
+            universityId,
+          },
+        },
+        coordinator: {
+          is: {
+            universityId,
+          },
+        },
+      },
+      select: {
+        id: true,
+        userId: true,
+      },
+    });
+
+    if (!assignment) {
+      throw new Error("ASSIGNMENT_NOT_FOUND");
+    }
+
+    // 2. Deactivate the assignment instead of deleting it.
+    const updatedAssignment =
+      await tx.coordinatorAssignment.update({
+        where: {
+          id: assignment.id,
+        },
+        data: {
+          status: "INACTIVE",
+        },
+      });
+
+    // 3. Check whether the coordinator has other active assignments.
+    const remainingAssignments =
+      await tx.coordinatorAssignment.count({
+        where: {
+          userId: assignment.userId,
+          status: "ACTIVE",
+        },
+      });
+
+    // 4. Remove COORDINATOR role only if no active assignments remain.
+    if (remainingAssignments === 0) {
+      const coordinatorRole = await tx.role.findUnique({
+        where: {
+          name: "COORDINATOR",
+        },
+        select: {
+          id: true,
+        },
+      });
+
+      if (coordinatorRole) {
+        await tx.userRole.deleteMany({
+          where: {
+            userId: assignment.userId,
+            roleId: coordinatorRole.id,
+          },
+        });
+      }
+    }
+
+    return updatedAssignment;
+  });
+}
