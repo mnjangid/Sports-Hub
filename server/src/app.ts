@@ -14,6 +14,7 @@ import teamMembershipRoutes from "./routes/teamMembershipRoutes.js";
 import matchRoutes from "./routes/matchRoutes.js";
 import inningsRoutes from "./routes/inningsRoutes.js";
 import scoreEventRoutes from "./routes/scoreEventRoutes.js";
+import userRoutes from "./routes/userRoutes.js";
 
 const app = express();
 
@@ -37,6 +38,7 @@ app.use("/api/team-memberships", teamMembershipRoutes);
 app.use("/api/matches", matchRoutes);
 app.use("/api/innings", inningsRoutes);
 app.use("/api/score-events", scoreEventRoutes);
+app.use("/api/users", userRoutes);
 
 app.get("/api/health", async (_req, res) => {
   try {
