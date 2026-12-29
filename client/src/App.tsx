@@ -25,6 +25,10 @@ import CoordinatorLiveScoringPage from "./pages/coordinator/CoordinatorLiveScori
 import CoordinatorTeamsPage from "./pages/coordinator/CoordinatorTeamsPage";
 import CoordinatorProfilePage from "./pages/coordinator/CoordinatorProfilePage";
 import AboutPage from "./pages/AboutPage";
+import AdminLayout from "./components/admin/AdminLayout";
+import AdminDashboardPage from "./pages/admin/AdminDashboardPage";
+import AdminTournamentsPage from "./pages/admin/AdminTournamentsPage";
+import AdminCoordinatorsPage from "./pages/admin/AdminCoordinatorsPage";
 
 function Shell() {
   useLenis();
@@ -32,7 +36,9 @@ function Shell() {
 
   const { pathname } = useLocation();
   const isDashboard =
-    pathname.startsWith("/student") || pathname.startsWith("/coordinator");
+    pathname.startsWith("/student") ||
+    pathname.startsWith("/coordinator") ||
+    pathname.startsWith("/admin");
 
   return (
     <>
@@ -71,10 +77,11 @@ function Shell() {
           </Route>
 
           <Route element={<RoleRoute allowedRoles={["ADMIN"]} />}>
-            <Route
-              path="/admin"
-              element={<WorkspacePlaceholderPage role="ADMIN" />}
-            />
+            <Route path="/admin" element={<AdminLayout />}>
+              <Route index element={<AdminDashboardPage />} />
+              <Route path="tournaments" element={<AdminTournamentsPage />} />
+              <Route path="coordinators" element={<AdminCoordinatorsPage />} />
+            </Route>
           </Route>
 
           <Route element={<RoleRoute allowedRoles={["SUPER_ADMIN"]} />}>

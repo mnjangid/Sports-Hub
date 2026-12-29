@@ -1,0 +1,213 @@
+import { useState, type ReactNode } from "react";
+import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import LogoMark from "../layout/LogoMark";
+import WorkspaceSwitch from "../auth/WorkspaceSwitch";
+import { useAppDispatch, useAppSelector } from "../../store/hooks";
+import { logout } from "../../store/slices/authSlice";
+
+interface NavItem {
+  label: string;
+  to: string;
+  end?: boolean;
+  icon: ReactNode;
+}
+
+const navItems: NavItem[] = [
+  {
+    label: "Dashboard",
+    to: "/admin",
+    end: true,
+    icon: (
+      <>
+        <rect x="3" y="3" width="7" height="9" rx="1.5" />
+        <rect x="14" y="3" width="7" height="5" rx="1.5" />
+        <rect x="14" y="12" width="7" height="9" rx="1.5" />
+        <rect x="3" y="16" width="7" height="5" rx="1.5" />
+      </>
+    ),
+  },
+  {
+    label: "Tournaments",
+    to: "/admin/tournaments",
+    icon: (
+      <>
+        <path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z" />
+        <path d="M7 6H4a2 2 0 0 0 2 4h1M17 6h3a2 2 0 0 1-2 4h-1" />
+      </>
+    ),
+  },
+  {
+    label: "Manage Coordinators",
+    to: "/admin/coordinators",
+    icon: (
+      <>
+        <circle cx="9" cy="8" r="3.5" />
+        <path d="M2.5 20c.8-3.4 3.4-5 6.5-5s5.7 1.6 6.5 5" />
+        <path d="M16 5.5a3.5 3.5 0 0 1 0 6M18.5 15.4c1.6.7 2.7 2.2 3 4.6" />
+      </>
+    ),
+  },
+];
+
+function NavIcon({ children }: { children: ReactNode }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="h-[18px] w-[18px] shrink-0 stroke-current"
+      fill="none"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {children}
+    </svg>
+  );
+}
+
+export default function AdminLayout() {
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const navigate = useNavigate();
+  const dispatch = useAppDispatch();
+  const queryClient = useQueryClient();
+  const { user } = useAppSelector((state) => state.auth);
+
+  const initials = (user?.fullName ?? "A")
+    .split(" ")
+    .map((w) => w[0])
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+
+  const handleLogout = () => {
+    dispatch(logout());
+    queryClient.removeQueries({ queryKey: ["auth"] });
+    navigate("/login", { replace: true });
+  };
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col justify-between p-4">
+      <div>
+        <div className="flex items-center justify-between px-2 pb-5 pt-1">
+          <Link
+            to="/admin"
+            onClick={() => setSidebarOpen(false)}
+            className="flex items-center gap-2.5"
+          >
+            <LogoMark className="h-9 w-9" />
+            <div>
+              <span className="block font-display text-[17px] font-extrabold leading-none text-ink">
+                SportsHub
+              </span>
+              <span className="mt-0.5 block text-[11px] font-bold uppercase tracking-[.08em] text-primary">
+                University Admin
+              </span>
+            </div>
+          </Link>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            aria-label="Close navigation"
+            className="rounded-lg border border-line p-1.5 text-secondary hover:bg-subtle lg:hidden"
+          >
+            <svg viewBox="0 0 24 24" className="h-4 w-4 stroke-current" fill="none" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <nav className="space-y-1" aria-label="Admin navigation">
+          {navItems.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              onClick={() => setSidebarOpen(false)}
+              className={({ isActive }) =>
+                `flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-[14.5px] font-semibold transition-colors ${
+                  isActive
+                    ? "bg-soft text-primary"
+                    : "text-body hover:bg-subtle hover:text-ink"
+                }`
+              }
+            >
+              <NavIcon>{item.icon}</NavIcon>
+              <span>{item.label}</span>
+            </NavLink>
+          ))}
+        </nav>
+      </div>
+
+      <div className="space-y-2 border-t border-line pt-4">
+        <WorkspaceSwitch currentRole="ADMIN" />
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="flex w-full items-center justify-center rounded-xl border border-line bg-white px-3 py-2 text-xs font-bold text-live transition hover:bg-[#FDECEA]"
+        >
+          Log out
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-screen bg-paper text-body">
+      {/* Desktop persistent sidebar */}
+      <aside className="hidden w-[260px] shrink-0 border-r border-line bg-white lg:sticky lg:top-0 lg:block lg:h-screen">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile/tablet slide-over sidebar */}
+      {sidebarOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div
+            className="fixed inset-0 bg-ink/35 backdrop-blur-xs"
+            onClick={() => setSidebarOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 h-full w-[270px] border-r border-line bg-white shadow-menu">
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Main content shell */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 border-b border-line bg-white/85 px-4 py-3 backdrop-blur-xl sm:px-7">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                aria-label="Open navigation"
+                className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-white text-ink hover:bg-subtle lg:hidden"
+              >
+                <svg viewBox="0 0 24 24" className="h-5 w-5 stroke-current" fill="none" strokeWidth="2.2" strokeLinecap="round">
+                  <path d="M4 7h16M4 12h16M4 17h10" />
+                </svg>
+              </button>
+              <span className="chip">University Admin</span>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2.5 rounded-full border border-line bg-white py-1 pl-1.5 pr-3">
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-soft font-display text-xs font-extrabold text-primary">
+                  {initials}
+                </span>
+                <span className="hidden text-sm font-semibold text-ink sm:inline">
+                  {user?.fullName ?? "Admin"}
+                </span>
+              </div>
+            </div>
+          </div>
+        </header>
+
+        <main className="mx-auto w-full max-w-[1140px] flex-1 px-4 py-7 sm:px-7">
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  );
+}
