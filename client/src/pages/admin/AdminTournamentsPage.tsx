@@ -2,10 +2,14 @@ import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createAdminTournament,
+  deleteTournament,
   fetchAdminSports,
   fetchAdminTournaments,
   getAdminApiError,
+  updateTournament,
+  type AdminTournament,
   type TournamentFormat,
+  type UpdateTournamentPayload,
 } from "../../services/adminService";
 import { useAppSelector } from "../../store/hooks";
 import DatePicker from "../../components/UI/DatePicker";
@@ -28,6 +32,17 @@ function formatDate(iso: string | null) {
   });
 }
 
+function toDateInputValue(iso: string | null): string {
+  if (!iso) return "";
+  return iso.slice(0, 10);
+}
+
+function sameStringSet(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  const setA = new Set(a);
+  return b.every((item) => setA.has(item));
+}
+
 export default function AdminTournamentsPage() {
   const queryClient = useQueryClient();
   const { user } = useAppSelector((state) => state.auth);
@@ -41,6 +56,20 @@ export default function AdminTournamentsPage() {
   const [selectedSportIds, setSelectedSportIds] = useState<string[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  const [editingTournament, setEditingTournament] =
+    useState<AdminTournament | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editFormat, setEditFormat] = useState<TournamentFormat>("CUSTOM");
+  const [editStartDate, setEditStartDate] = useState("");
+  const [editEndDate, setEditEndDate] = useState("");
+  const [editSportIds, setEditSportIds] = useState<string[]>([]);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  const [deletingTournament, setDeletingTournament] =
+    useState<AdminTournament | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const tournamentsQuery = useQuery({
     queryKey: ["admin-tournaments", universityId],
@@ -70,6 +99,132 @@ export default function AdminTournamentsPage() {
       });
     },
   });
+
+  const updateMutation = useMutation({
+    mutationFn: ({
+      id,
+      payload,
+    }: {
+      id: string;
+      payload: UpdateTournamentPayload;
+    }) => updateTournament(id, payload),
+    onSuccess: (updated) => {
+      setSuccessMessage(`Tournament "${updated.name}" updated successfully.`);
+      setEditError(null);
+      setEditingTournament(null);
+      queryClient.invalidateQueries({
+        queryKey: ["admin-tournaments", universityId],
+      });
+    },
+    onError: (err) => {
+      setEditError(getAdminApiError(err, "Could not update tournament."));
+    },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: deleteTournament,
+    onSuccess: (deleted) => {
+      setSuccessMessage(`Tournament "${deleted.name}" deleted successfully.`);
+      setDeleteError(null);
+      setDeletingTournament(null);
+      queryClient.invalidateQueries({
+        queryKey: ["admin-tournaments", universityId],
+      });
+    },
+    onError: (err) => {
+      setDeleteError(getAdminApiError(err, "Could not delete tournament."));
+    },
+  });
+
+  const openEditModal = (t: AdminTournament) => {
+    updateMutation.reset();
+    setEditError(null);
+    setEditingTournament(t);
+    setEditName(t.name);
+    setEditDescription(t.description ?? "");
+    setEditFormat(t.format);
+    setEditStartDate(toDateInputValue(t.startDate));
+    setEditEndDate(toDateInputValue(t.endDate));
+    setEditSportIds(t.tournamentSports.map((ts) => ts.sportId));
+  };
+
+  const toggleEditSport = (sportId: string) => {
+    setEditSportIds((prev) =>
+      prev.includes(sportId)
+        ? prev.filter((id) => id !== sportId)
+        : [...prev, sportId],
+    );
+    if (editError) setEditError(null);
+  };
+
+  const handleEditSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!editingTournament) return;
+    setEditError(null);
+    updateMutation.reset();
+
+    const trimmedName = editName.trim();
+    if (!trimmedName) {
+      setEditError("Tournament name is required.");
+      return;
+    }
+
+    if (editSportIds.length === 0) {
+      setEditError("Select at least one sport for the tournament.");
+      return;
+    }
+
+    if (editStartDate && editEndDate && editEndDate < editStartDate) {
+      setEditError("End date cannot be earlier than start date.");
+      return;
+    }
+
+    const payload: UpdateTournamentPayload = {};
+    if (trimmedName !== editingTournament.name) {
+      payload.name = trimmedName;
+    }
+
+    const origDesc = editingTournament.description ?? "";
+    const nextDesc = editDescription.trim();
+    if (nextDesc !== origDesc) {
+      payload.description = nextDesc ? nextDesc : null;
+    }
+
+    if (editFormat !== editingTournament.format) {
+      payload.format = editFormat;
+    }
+
+    const origStart = toDateInputValue(editingTournament.startDate);
+    if (editStartDate !== origStart) {
+      payload.startDate = editStartDate
+        ? new Date(`${editStartDate}T00:00:00.000Z`).toISOString()
+        : null;
+    }
+
+    const origEnd = toDateInputValue(editingTournament.endDate);
+    if (editEndDate !== origEnd) {
+      payload.endDate = editEndDate
+        ? new Date(`${editEndDate}T23:59:59.000Z`).toISOString()
+        : null;
+    }
+
+    const origSportIds = editingTournament.tournamentSports.map(
+      (ts) => ts.sportId,
+    );
+    if (!sameStringSet(editSportIds, origSportIds)) {
+      payload.sportIds = editSportIds;
+    }
+
+    if (Object.keys(payload).length === 0) {
+      setEditError("No changes detected.");
+      return;
+    }
+
+    updateMutation.mutate({
+      id: editingTournament.id,
+      payload,
+    });
+  };
 
   const toggleSport = (sportId: string) => {
     setSelectedSportIds((prev) =>
@@ -348,12 +503,245 @@ export default function AdminTournamentsPage() {
                       ))}
                     </div>
                   )}
+
+                  <div className="mt-3.5 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(t)}
+                      className="btn btn-outline !px-3.5 !py-1.5 !text-xs"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        deleteMutation.reset();
+                        setDeleteError(null);
+                        setDeletingTournament(t);
+                      }}
+                      className="btn btn-outline !px-3.5 !py-1.5 !text-xs !text-live hover:!bg-[#FDECEA]"
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </article>
               ))}
             </div>
           )}
         </section>
       </div>
+
+      {/* Edit Tournament Modal */}
+      {editingTournament && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="edit-tourn-title"
+        >
+          <div className="max-h-[90vh] w-full max-w-[540px] overflow-y-auto rounded-[20px] border border-line bg-white p-6 shadow-menu">
+            <div className="flex items-start justify-between gap-4 border-b border-line pb-4">
+              <div>
+                <h2
+                  id="edit-tourn-title"
+                  className="font-display text-xl font-extrabold text-ink"
+                >
+                  Edit tournament
+                </h2>
+                <p className="mt-0.5 text-xs text-secondary">
+                  Update tournament details or sports.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingTournament(null)}
+                disabled={updateMutation.isPending}
+                className="rounded-lg border border-line px-2.5 py-1 text-xs font-bold text-secondary hover:bg-subtle"
+              >
+                Close
+              </button>
+            </div>
+
+            {editError && (
+              <div
+                role="alert"
+                className="mt-4 rounded-xl border border-live/20 bg-[#FDECEA] px-4 py-3 text-sm font-semibold text-live"
+              >
+                {editError}
+              </div>
+            )}
+
+            <form onSubmit={handleEditSubmit} noValidate className="mt-4 space-y-4">
+              <div>
+                <label htmlFor="edit-tourn-name" className="label">
+                  Tournament name *
+                </label>
+                <input
+                  id="edit-tourn-name"
+                  type="text"
+                  value={editName}
+                  onChange={(e) => {
+                    setEditName(e.target.value);
+                    if (editError) setEditError(null);
+                  }}
+                  className="input"
+                  disabled={updateMutation.isPending}
+                  required
+                />
+              </div>
+
+              <div>
+                <label htmlFor="edit-tourn-description" className="label">
+                  Description
+                </label>
+                <textarea
+                  id="edit-tourn-description"
+                  rows={3}
+                  value={editDescription}
+                  onChange={(e) => setEditDescription(e.target.value)}
+                  className="input resize-y"
+                  disabled={updateMutation.isPending}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="edit-tourn-format" className="label">
+                  Format
+                </label>
+                <PremiumSelect
+                  id="edit-tourn-format"
+                  value={editFormat}
+                  placeholder="Select format"
+                  options={FORMAT_OPTIONS}
+                  disabled={updateMutation.isPending}
+                  onChange={(value) => setEditFormat(value as TournamentFormat)}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
+                <div>
+                  <label htmlFor="edit-tourn-start" className="label">
+                    Start date
+                  </label>
+                  <DatePicker
+                    id="edit-tourn-start"
+                    value={editStartDate}
+                    onChange={setEditStartDate}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="edit-tourn-end" className="label">
+                    End date
+                  </label>
+                  <DatePicker
+                    id="edit-tourn-end"
+                    value={editEndDate}
+                    onChange={setEditEndDate}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <span className="label">Sports *</span>
+                <div className="grid grid-cols-2 gap-2.5 max-sm:grid-cols-1">
+                  {sports.map((sport) => {
+                    const checked = editSportIds.includes(sport.id);
+                    return (
+                      <label
+                        key={sport.id}
+                        className={`flex cursor-pointer items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm font-semibold transition ${
+                          checked
+                            ? "border-primary bg-soft text-primary"
+                            : "border-line bg-white text-ink hover:bg-subtle"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleEditSport(sport.id)}
+                          disabled={updateMutation.isPending}
+                          className="h-4 w-4 accent-primary"
+                        />
+                        <span>{sport.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-4">
+                <button
+                  type="button"
+                  onClick={() => setEditingTournament(null)}
+                  disabled={updateMutation.isPending}
+                  className="btn btn-outline !px-4 !py-2.5 !text-sm"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={updateMutation.isPending}
+                  className="btn btn-primary !px-5 !py-2.5 !text-sm disabled:opacity-65"
+                >
+                  {updateMutation.isPending ? "Saving..." : "Save Changes"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Tournament Confirmation Dialog */}
+      {deletingTournament && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-tourn-title"
+        >
+          <div className="w-full max-w-[460px] rounded-[20px] border border-line bg-white p-6 shadow-menu">
+            <h2
+              id="delete-tourn-title"
+              className="font-display text-xl font-extrabold text-ink"
+            >
+              Delete &ldquo;{deletingTournament.name}&rdquo;?
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-secondary">
+              This action is permanent and cannot be undone. Tournaments that
+              are <strong className="text-ink">IN_PROGRESS</strong> or have
+              existing teams, matches, or notices cannot be deleted.
+            </p>
+
+            {deleteError && (
+              <div
+                role="alert"
+                className="mt-4 rounded-xl border border-live/20 bg-[#FDECEA] px-4 py-3 text-sm font-semibold text-live"
+              >
+                {deleteError}
+              </div>
+            )}
+
+            <div className="mt-6 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeletingTournament(null)}
+                disabled={deleteMutation.isPending}
+                className="btn btn-outline !px-4 !py-2.5 !text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => deleteMutation.mutate(deletingTournament.id)}
+                disabled={deleteMutation.isPending}
+                className="btn !bg-live !px-5 !py-2.5 !text-sm !text-white hover:opacity-90 disabled:opacity-65"
+              >
+                {deleteMutation.isPending ? "Deleting..." : "Delete Tournament"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
