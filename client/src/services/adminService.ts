@@ -55,6 +55,15 @@ export interface CreateTournamentPayload {
   endDate?: string;
 }
 
+export interface UpdateTournamentPayload {
+  name?: string;
+  description?: string | null;
+  format?: TournamentFormat;
+  startDate?: string | null;
+  endDate?: string | null;
+  sportIds?: string[];
+}
+
 export interface CoordinatorAssignmentRecord {
   id: string;
   userId: string;
@@ -118,6 +127,24 @@ export async function createAdminTournament(
   const { data } = await api.post<ApiResponse<AdminTournament>>(
     "/tournaments",
     payload,
+  );
+  return data.data;
+}
+
+export async function updateTournament(
+  id: string,
+  payload: UpdateTournamentPayload,
+): Promise<AdminTournament> {
+  const { data } = await api.patch<ApiResponse<AdminTournament>>(
+    `/tournaments/${id}`,
+    payload,
+  );
+  return data.data;
+}
+
+export async function deleteTournament(id: string): Promise<AdminTournament> {
+  const { data } = await api.delete<ApiResponse<AdminTournament>>(
+    `/tournaments/${id}`,
   );
   return data.data;
 }
