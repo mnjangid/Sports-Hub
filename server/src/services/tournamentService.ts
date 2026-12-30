@@ -3,6 +3,15 @@ import { prisma } from "../db/prisma.js";
 import type { Prisma } from "../../generated/prisma/client.js";
 import { AppError } from "../utils/appError.js";
 
+type UpdateTournamentInput = {
+  name?: string;
+  description?: string | null;
+  format?: Prisma.TournamentUpdateInput["format"];
+  startDate?: Date | null;
+  endDate?: Date | null;
+  sportIds?: string[];
+};
+
 const tournamentSportsInclude = {
   tournamentSports: {
     include: {
@@ -130,5 +139,251 @@ export async function createTournament(data: {
       where: { id: tournament.id },
       include: tournamentSportsInclude,
     });
+  });
+}
+
+
+export async function deleteTournament(
+  id: string,
+  universityId: string,
+) {
+  return prisma.$transaction(async (tx) => {
+    // 1. Find the tournament within the admin's university.
+    const tournament = await tx.tournament.findFirst({
+      where: {
+        id,
+        universityId,
+      },
+      select: {
+        id: true,
+        name: true,
+        status: true,
+        _count: {
+          select: {
+            teams: true,
+            matches: true,
+            notices: true,
+          },
+        },
+      },
+    });
+
+    if (!tournament) {
+      throw new AppError(404, "Tournament not found.");
+    }
+
+    // 2. Never delete a live tournament.
+    if (tournament.status === "IN_PROGRESS") {
+      throw new AppError(
+        409,
+        "Cannot delete a tournament that is currently in progress.",
+      );
+    }
+
+    // 3. Block deletion if dependent records exist.
+    if (
+      tournament._count.teams > 0 ||
+      tournament._count.matches > 0 ||
+      tournament._count.notices > 0
+    ) {
+      throw new AppError(
+        409,
+        "Cannot delete a tournament that has teams, matches, or notices associated with it.",
+      );
+    }
+
+    // 4. Delete TournamentSport records first.
+    await tx.tournamentSport.deleteMany({
+      where: {
+        tournamentId: tournament.id,
+        universityId,
+      },
+    });
+
+    // 5. Delete the tournament itself.
+    await tx.tournament.delete({
+      where: {
+        id: tournament.id,
+      },
+    });
+
+    return {
+      id: tournament.id,
+      name: tournament.name,
+    };
+  });
+}
+
+
+export async function updateTournament(
+  id: string,
+  universityId: string,
+  input: UpdateTournamentInput,
+) {
+  return prisma.$transaction(async (tx) => {
+    // 1. Find tournament within the Admin's university.
+    const tournament = await tx.tournament.findFirst({
+      where: {
+        id,
+        universityId,
+      },
+      select: {
+        id: true,
+        status: true,
+        startDate: true,
+        endDate: true,
+      },
+    });
+
+    if (!tournament) {
+      throw new AppError(404, "Tournament not found.");
+    }
+
+    // 2. Prevent editing a live tournament.
+    if (tournament.status === "IN_PROGRESS") {
+      throw new AppError(
+        409,
+        "Cannot edit a tournament that is currently in progress.",
+      );
+    }
+
+    // 3. Prepare only the fields supplied by the Admin.
+    const updateData: Prisma.TournamentUpdateInput = {};
+
+    if (input.name !== undefined) {
+      updateData.name = input.name;
+    }
+
+    if (input.description !== undefined) {
+      updateData.description = input.description;
+    }
+
+    if (input.format !== undefined) {
+      updateData.format = input.format;
+    }
+
+    if (input.startDate !== undefined) {
+      updateData.startDate = input.startDate;
+    }
+
+    if (input.endDate !== undefined) {
+      updateData.endDate = input.endDate;
+    }
+
+    // 4. Validate the resulting date range.
+    const finalStartDate =
+      input.startDate !== undefined
+        ? input.startDate
+        : tournament.startDate;
+
+    const finalEndDate =
+      input.endDate !== undefined
+        ? input.endDate
+        : tournament.endDate;
+
+    if (
+      finalStartDate &&
+      finalEndDate &&
+      finalEndDate < finalStartDate
+    ) {
+      throw new AppError(
+        400,
+        "End date cannot be earlier than start date.",
+      );
+    }
+
+    // 5. Update sport associations only when sportIds is supplied.
+    if (input.sportIds !== undefined) {
+      const uniqueSportIds = [...new Set(input.sportIds)];
+
+      if (
+        uniqueSportIds.length !== input.sportIds.length ||
+        uniqueSportIds.length === 0
+      ) {
+        throw new AppError(
+          400,
+          "At least one unique sport ID is required.",
+        );
+      }
+
+      // Existing teams or matches make sport changes unsafe.
+      const dependentRecords = await tx.tournament.findUnique({
+        where: { id: tournament.id },
+        select: {
+          _count: {
+            select: {
+              teams: true,
+              matches: true,
+            },
+          },
+        },
+      });
+
+      if (
+        dependentRecords &&
+        (dependentRecords._count.teams > 0 ||
+          dependentRecords._count.matches > 0)
+      ) {
+        throw new AppError(
+          409,
+          "Cannot change tournament sports after teams or matches have been created.",
+        );
+      }
+
+      // Verify all sports belong to this university and are active.
+      const validSports = await tx.sport.findMany({
+        where: {
+          id: { in: uniqueSportIds },
+          universityId,
+          status: "ACTIVE",
+        },
+        select: { id: true },
+      });
+
+      if (validSports.length !== uniqueSportIds.length) {
+        throw new AppError(
+          400,
+          "One or more sports are invalid, inactive, or belong to another university.",
+        );
+      }
+
+      // Replace existing tournament-sport associations.
+      await tx.tournamentSport.deleteMany({
+        where: {
+          tournamentId: tournament.id,
+          universityId,
+        },
+      });
+
+      await tx.tournamentSport.createMany({
+        data: uniqueSportIds.map((sportId) => ({
+          tournamentId: tournament.id,
+          sportId,
+          universityId,
+        })),
+      });
+    }
+
+    // 6. Update tournament details.
+    const updatedTournament = await tx.tournament.update({
+      where: {
+        id: tournament.id,
+      },
+      data: updateData,
+      include: {
+        tournamentSports: {
+          include: {
+            sport: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    return updatedTournament;
   });
 }
