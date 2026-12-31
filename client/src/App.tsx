@@ -29,6 +29,7 @@ import AdminLayout from "./components/admin/AdminLayout";
 import AdminDashboardPage from "./pages/admin/AdminDashboardPage";
 import AdminTournamentsPage from "./pages/admin/AdminTournamentsPage";
 import AdminCoordinatorsPage from "./pages/admin/AdminCoordinatorsPage";
+import ContactPage from "./pages/ContactPage.tsx";
 
 function Shell() {
   useLenis();
@@ -47,6 +48,7 @@ function Shell() {
         <Route path="/" element={<HomePage />} />
         <Route path="/live" element={<LivePage />} />
         <Route path="/about" element={<AboutPage />} />
+        <Route path="/contact" element={<ContactPage />} />
 
         <Route element={<PublicOnlyRoute />}>
           <Route path="/login" element={<LoginPage />} />

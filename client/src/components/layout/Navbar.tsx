@@ -6,7 +6,7 @@ import StumpsMenuIcon from "../UI/StumpsMenuIcon";
 
 const links = [
   { label: "Live Scores", to: "/live" },
-  { label: "Contact Us", to: "#" },
+  { label: "Contact Us", to: "/contact" },
   { label: "About SportsHub", to: "/about" },
 ];
 

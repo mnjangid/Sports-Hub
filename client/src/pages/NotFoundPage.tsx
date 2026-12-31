@@ -1,23 +1,22 @@
 import { Link } from "react-router-dom";
 
-export function NotFoundPage() {
+export  function NotFoundPage() {
   return (
-    <div className="mx-auto flex max-w-xl flex-col items-center justify-center px-4 py-20 text-center">
-      <p className="text-sm font-semibold tracking-wide text-emerald-700 uppercase">
-        404
+    <main className="mx-auto flex min-h-screen w-full max-w-[960px] flex-col items-center justify-center px-5 py-14 text-center">
+      <img
+        src="/images/404-stadium.webp"
+        alt="404 standing on a rainy cricket pitch"
+        className="w-full max-w-[820px] mix-blend-multiply"
+      />
+      <p className="mt-2 text-xs font-extrabold uppercase tracking-[.18em] text-primary">
+       Page not found
       </p>
-      <h1 className="mt-2 text-2xl font-bold text-slate-900">
-        Page not found
+      <h1 className="mt-2 font-display text-4xl font-extrabold tracking-tight text-ink max-md:text-3xl">
+        Rain stopped play here.
       </h1>
-      <p className="mt-2 text-sm text-slate-600">
-        The page you requested does not exist.
+      <p className="mt-3 max-w-[460px] text-secondary">
+        This page doesn't exist — maybe it was moved, or the link was mistyped.
       </p>
-      <Link
-        to="/"
-        className="mt-6 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
-      >
-        Back to Home
-      </Link>
-    </div>
+    </main>
   );
 }
