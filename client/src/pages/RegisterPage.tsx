@@ -321,7 +321,7 @@ export default function RegisterPage() {
               Already have an account?{" "}
               <Link
                 to="/login"
-                className="font-bold text-primary transition-colors hover:text-primary-hover"
+                className="font-bold text-primary transition-colors hover:text-primary-hover hover:underline"
               >
                 Log in
               </Link>
@@ -329,7 +329,7 @@ export default function RegisterPage() {
             <div>
               <Link
                 to="/"
-                className="text-sm font-semibold text-secondary transition-colors hover:text-primary"
+                className="text-sm font-semibold text-secondary transition-colors hover:text-primary "
               >
                 &larr; Back to home
               </Link>

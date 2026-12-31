@@ -168,15 +168,27 @@ export default function LoginPage() {
             >
               {loginMutation.isPending ? "Signing in..." : "Sign In"}
             </button>
+
           </form>
 
-          <div className="mt-6 border-t border-line pt-5 text-center">
-            <Link
-              to="/"
-              className="text-sm font-semibold text-secondary transition-colors hover:text-primary"
-            >
-              &larr; Back to home
-            </Link>
+          <div className="mt-6 space-y-3 border-t border-line pt-5 text-center">
+            <p className=" text-sm text-secondary">
+            New to SportsHub?{" "}
+              <Link
+                to="/register"
+                className="font-bold text-primary transition-colors hover:text-primary-hover hover:underline"
+              >
+                Create an account
+              </Link>
+            </p>
+            <div>
+              <Link
+                to="/"
+                className="text-sm font-semibold text-secondary transition-colors hover:text-primary"
+              >
+                &larr; Back to home
+              </Link>
+            </div>
           </div>
         </div>
       </div>

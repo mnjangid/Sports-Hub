@@ -323,7 +323,7 @@ export default function StudentProfilePage() {
         <button
           type="button"
           onClick={handleLogout}
-          className="mt-3.5 w-full rounded-2xl border border-line bg-white py-3.5 font-bold text-live transition hover:bg-subtle"
+          className="mt-3.5 w-full cursor-pointer rounded-2xl border border-line bg-white py-3.5 font-bold text-live transition hover:bg-subtle"
         >
           Log out
         </button>
