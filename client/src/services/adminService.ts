@@ -81,6 +81,9 @@ export interface StudentSearchUser {
   department: string | null;
   academicYear: string | null;
   profilePhotoUrl: string | null;
+  gender: string | null;
+  age: number | null;
+  phoneNumber: string | null;
 }
 
 export interface UniversityCoordinatorAssignment {
@@ -95,6 +98,13 @@ export interface UniversityCoordinatorAssignment {
     fullName: string;
     email: string;
     status: "ACTIVE" | "SUSPENDED" | "DEACTIVATED";
+    rollNumber: string | null;
+    department: string | null;
+    academicYear: string | null;
+    gender: string | null;
+    age: number | null;
+    phoneNumber: string | null;
+    profilePhotoUrl: string | null;
   };
   sport: {
     id: string;

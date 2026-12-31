@@ -12,6 +12,19 @@ import {
 import { useAppSelector } from "../../store/hooks";
 import PremiumSelect from "../../components/UI/PremiumSelect";
 
+interface ProfileView {
+  fullName: string;
+  email: string;
+  rollNumber?: string | null;
+  department?: string | null;
+  academicYear?: string | null;
+  gender?: string | null;
+  age?: number | null;
+  phoneNumber?: string | null;
+  profilePhotoUrl?: string | null;
+  badge?: string;
+}
+
 export default function AdminCoordinatorsPage() {
   const queryClient = useQueryClient();
   const { user } = useAppSelector((state) => state.auth);
@@ -30,6 +43,7 @@ export default function AdminCoordinatorsPage() {
     type: "success" | "error";
     text: string;
   } | null>(null);
+  const [profileView, setProfileView] = useState<ProfileView | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -245,7 +259,10 @@ export default function AdminCoordinatorsPage() {
                 </div>
               )}
 
-              <div className="mt-2.5 max-h-56 overflow-y-auto rounded-xl border border-line bg-white">
+              <div
+                data-lenis-prevent
+                className="mt-2.5 max-h-56 overflow-y-auto overscroll-contain rounded-xl border border-line bg-white"
+              >
                 {studentsQuery.isLoading ? (
                   <p className="px-3.5 py-3 text-xs font-semibold text-secondary">
                     Searching students…
@@ -294,8 +311,20 @@ export default function AdminCoordinatorsPage() {
                                 : ""}
                             </p>
                           </div>
-                          <span className="shrink-0 text-xs font-bold text-primary">
-                            {isSelected ? "Selected" : "Select"}
+                          <span className="flex shrink-0 items-center gap-3">
+                            <span
+                              role="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setProfileView(student);
+                              }}
+                              className="text-xs font-bold text-secondary hover:text-primary hover:underline"
+                            >
+                              View profile
+                            </span>
+                            <span className="text-xs font-bold text-primary">
+                              {isSelected ? "Selected" : "Select"}
+                            </span>
                           </span>
                         </button>
                       );
@@ -429,6 +458,18 @@ export default function AdminCoordinatorsPage() {
 
                       <div className="flex items-center gap-2.5">
                         <span className="chip">{assignment.sport.name}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setProfileView({
+                              ...assignment.coordinator,
+                              badge: `${assignment.sport.name} coordinator`,
+                            })
+                          }
+                          className="btn btn-outline !px-3 !py-1.5 !text-xs"
+                        >
+                          View profile
+                        </button>
                         {!isConfirmingRemove && (
                           <button
                             type="button"
@@ -479,6 +520,82 @@ export default function AdminCoordinatorsPage() {
           )}
         </section>
       </div>
+
+      {profileView && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-night/50 p-4 backdrop-blur-sm"
+          onClick={() => setProfileView(null)}
+        >
+          <div
+            className="w-full max-w-[440px] rounded-[20px] bg-white p-6 shadow-menu"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3.5">
+                {profileView.profilePhotoUrl ? (
+                  <img
+                    src={profileView.profilePhotoUrl}
+                    alt=""
+                    className="h-14 w-14 rounded-full object-cover"
+                  />
+                ) : (
+                  <span className="flex h-14 w-14 items-center justify-center rounded-full bg-soft font-display text-lg font-extrabold text-primary">
+                    {profileView.fullName
+                      .split(" ")
+                      .map((w) => w[0])
+                      .slice(0, 2)
+                      .join("")
+                      .toUpperCase()}
+                  </span>
+                )}
+                <div>
+                  <h3 className="font-display text-lg font-extrabold leading-tight text-ink">
+                    {profileView.fullName}
+                  </h3>
+                  <p className="text-sm text-secondary">{profileView.email}</p>
+                  {profileView.badge && (
+                    <span className="mt-1.5 inline-block rounded-full bg-soft px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wide text-primary">
+                      {profileView.badge}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setProfileView(null)}
+                className="rounded-full p-1.5 text-muted transition hover:bg-subtle hover:text-ink"
+              >
+                <svg viewBox="0 0 24 24" className="h-5 w-5 stroke-current" fill="none" strokeWidth="2.4" strokeLinecap="round">
+                  <path d="M6 6l12 12M18 6L6 18" />
+                </svg>
+              </button>
+            </div>
+
+            <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3.5 border-t border-line pt-5 text-sm">
+              {(
+                [
+                  ["College ID", profileView.rollNumber],
+                  ["Branch", profileView.department],
+                  ["Year", profileView.academicYear],
+                  ["Gender", profileView.gender],
+                  ["Age", profileView.age ? String(profileView.age) : null],
+                  ["Mobile", profileView.phoneNumber],
+                ] as [string, string | null | undefined][]
+              ).map(([labelText, value]) => (
+                <div key={labelText}>
+                  <dt className="text-[11px] font-extrabold uppercase tracking-wider text-muted">
+                    {labelText}
+                  </dt>
+                  <dd className="mt-0.5 font-semibold text-ink">
+                    {value || "Not filled"}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

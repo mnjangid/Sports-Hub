@@ -64,6 +64,9 @@ export async function getUniversityStudents(
         department: true,
         academicYear: true,
         profilePhotoUrl: true,
+        gender: true,
+        age: true,
+        phoneNumber: true,
       },
       orderBy: {
         fullName: "asc",

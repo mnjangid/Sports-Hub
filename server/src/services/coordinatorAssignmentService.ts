@@ -129,6 +129,13 @@ export async function getUniversityCoordinatorAssignments(
           fullName: true,
           email: true,
           status: true,
+          rollNumber: true,
+          department: true,
+          academicYear: true,
+          gender: true,
+          age: true,
+          phoneNumber: true,
+          profilePhotoUrl: true,
         },
       },
 
