@@ -147,6 +147,8 @@ model User {
   academicYear    String?
   phoneNumber     String?
   profilePhotoUrl String?
+  gender          String?
+  age             Int?
   status          UserStatus @default(ACTIVE)
   createdAt       DateTime   @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime   @updatedAt @db.Timestamptz(3)

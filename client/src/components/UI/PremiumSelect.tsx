@@ -66,7 +66,10 @@ export default function PremiumSelect({
       </button>
 
       {open && (
-        <div className="absolute left-0 right-0 top-[calc(100%+8px)] z-30 max-h-[260px] overflow-auto rounded-2xl border border-line bg-white p-1.5 shadow-menu">
+        <div
+            data-lenis-prevent
+            className="absolute left-0 right-0 top-[calc(100%+8px)] z-30 max-h-[260px] overflow-y-auto overscroll-contain rounded-2xl border border-line bg-white p-1.5 shadow-menu"
+          >
           {options.length === 0 ? (
             <p className="px-3 py-2.5 text-sm font-semibold text-muted">
               Nothing to select yet
