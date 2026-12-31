@@ -11,6 +11,8 @@ export interface AuthUser {
   department?: string | null;
   academicYear?: string | null;
   phoneNumber?: string | null;
+  gender?: string | null;
+  age?: number | null;
   profilePhotoUrl?: string | null;
   createdAt?: string;
 }

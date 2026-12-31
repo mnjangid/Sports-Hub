@@ -1,10 +1,12 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAppDispatch, useAppSelector } from "../store/hooks";
 import { logout, syncUser } from "../store/slices/authSlice";
 import DashboardNav from "../components/dashboard/DashboardNav";
 import WorkspaceSwitch from "../components/auth/WorkspaceSwitch";
 import PremiumSelect from "../components/UI/PremiumSelect";
+import Toast, { useToast } from "../components/UI/Toast";
+import { updateProfile, getAuthErrorMessage } from "../services/authService";
 
 const input =
   "w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-[15px] text-ink outline-none transition focus:border-primary focus:ring-4 focus:ring-soft";
@@ -28,21 +30,29 @@ export default function StudentProfilePage() {
   const { user } = useAppSelector((state) => state.auth);
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
+  const { toast, showToast, dismiss } = useToast();
 
-  const storageKey = `sportshub-profile-${user?.id ?? "guest"}`;
-  const [form, setForm] = useState(() => {
-    const saved = JSON.parse(localStorage.getItem(storageKey) ?? "{}");
-    return {
-      fullName: saved.fullName ?? user?.fullName ?? "",
-      gender: saved.gender ?? "",
-      age: saved.age ?? "",
-      academicYear: saved.academicYear ?? user?.academicYear ?? "",
-      department: saved.department ?? user?.department ?? "",
-      rollNumber: saved.rollNumber ?? user?.rollNumber ?? "",
-      phoneNumber: saved.phoneNumber ?? user?.phoneNumber ?? "",
-    };
+  const [form, setForm] = useState({
+    fullName: user?.fullName ?? "",
+    gender: user?.gender ?? "",
+    age: user?.age ? String(user.age) : "",
+    academicYear: user?.academicYear ?? "",
+    department: user?.department ?? "",
+    rollNumber: user?.rollNumber ?? "",
+    phoneNumber: user?.phoneNumber ?? "",
   });
-  const [message, setMessage] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [showDisclaimer, setShowDisclaimer] = useState(true);
+  const [disclaimerFading, setDisclaimerFading] = useState(false);
+
+  useEffect(() => {
+    const fade = window.setTimeout(() => setDisclaimerFading(true), 15000);
+    const hide = window.setTimeout(() => setShowDisclaimer(false), 15600);
+    return () => {
+      clearTimeout(fade);
+      clearTimeout(hide);
+    };
+  }, []);
 
   const setField = (key: keyof typeof form, value: string) =>
     setForm((f) => ({ ...f, [key]: value }));
@@ -61,22 +71,40 @@ export default function StudentProfilePage() {
     return Math.round((filled / values.length) * 100);
   }, [form]);
 
-  function save(e: React.FormEvent) {
+  const isDirty =
+    form.fullName.trim() !== (user?.fullName ?? "") ||
+    form.gender !== (user?.gender ?? "") ||
+    form.age !== (user?.age ? String(user.age) : "") ||
+    form.academicYear !== (user?.academicYear ?? "") ||
+    form.department !== (user?.department ?? "") ||
+    form.rollNumber.trim() !== (user?.rollNumber ?? "") ||
+    form.phoneNumber.trim() !== (user?.phoneNumber ?? "");
+
+  async function save(e: React.FormEvent) {
     e.preventDefault();
-    localStorage.setItem(storageKey, JSON.stringify(form));
-    if (user) {
-      dispatch(
-        syncUser({
-          ...user,
-          fullName: form.fullName.trim() || user.fullName,
-          academicYear: form.academicYear || null,
-          department: form.department || null,
-          rollNumber: form.rollNumber.trim() || null,
-          phoneNumber: form.phoneNumber.trim() || null,
-        }),
+    if (!isDirty || saving) return;
+    setSaving(true);
+    try {
+      const updated = await updateProfile({
+        fullName: form.fullName.trim(),
+        gender: form.gender || null,
+        age: form.age ? Number(form.age) : null,
+        department: form.department || null,
+        academicYear: form.academicYear || null,
+        rollNumber: form.rollNumber.trim() || null,
+        phoneNumber: form.phoneNumber.trim() || null,
+      });
+      dispatch(syncUser(updated));
+      showToast("success", "Profile saved", "Your details are updated.");
+    } catch (error) {
+      showToast(
+        "error",
+        "Could not save profile",
+        getAuthErrorMessage(error, "Please try again."),
       );
+    } finally {
+      setSaving(false);
     }
-    setMessage("Profile saved on this device.");
   }
 
   function handleLogout() {
@@ -95,16 +123,23 @@ export default function StudentProfilePage() {
     <div className="min-h-screen bg-paper pt-[86px] max-md:pt-0">
       <DashboardNav />
       <main className="mx-auto w-full max-w-[860px] px-[34px] pb-[60px] pt-[30px] max-md:px-4 max-md:pb-24 max-md:pt-5">
-        <p className="mb-4   px-4 py-3 text-[13.5px] font-bold text-live">
-          ⚠ Fill this responsibly — your details can be cross-checked by the
-          university authority.
-        </p>
+        {showDisclaimer && (
+          <p
+            className={`mb-4 rounded-xl border border-live/40 bg-live/5 px-4 py-3 text-[13.5px] font-bold text-live transition-all duration-[600ms] ${
+              disclaimerFading
+                ? "-translate-y-1 opacity-0"
+                : "translate-y-0 opacity-100"
+            }`}
+          >
+            ⚠ Fill this responsibly — your details can be cross-checked by the
+            university authority.
+          </p>
+        )}
 
-        <section className="overflow-hidden rounded-[20px] border border-line bg-white">
-          <div className="h-[72px] " />
-          <div className="flex flex-wrap items-end justify-between gap-4 px-6 pb-6 max-md:px-5">
-            <div className="-mt-10 flex items-end gap-4">
-              <span className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full border-4 border-white bg-soft font-display text-2xl font-extrabold text-primary">
+        <section className="rounded-[20px] border border-line bg-white">
+          <div className="flex flex-wrap items-end justify-between gap-4 px-6 py-6 max-md:px-5">
+            <div className="flex items-end gap-4">
+              <span className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-soft font-display text-2xl font-extrabold text-primary">
                 {initials}
               </span>
               <div className="pb-1">
@@ -276,15 +311,11 @@ export default function StudentProfilePage() {
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="submit"
-              className="rounded-full bg-primary px-7 py-3 font-bold text-white transition hover:bg-primary-hover"
+              disabled={saving || !isDirty}
+              className="rounded-full bg-primary px-7 py-3 font-bold text-white transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Save profile
+              {saving ? "Saving…" : "Save profile"}
             </button>
-            {message && (
-              <span className="text-sm font-semibold text-secondary">
-                {message}
-              </span>
-            )}
           </div>
         </form>
 
@@ -297,6 +328,8 @@ export default function StudentProfilePage() {
           Log out
         </button>
       </main>
+
+      <Toast toast={toast} onDismiss={dismiss} />
     </div>
   );
 }

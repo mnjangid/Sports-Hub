@@ -25,6 +25,23 @@ export async function login(
   return response.data.data;
 }
 
+export interface UpdateProfilePayload {
+  fullName: string;
+  gender: string | null;
+  age: number | null;
+  department: string | null;
+  academicYear: string | null;
+  rollNumber: string | null;
+  phoneNumber: string | null;
+}
+
+export async function updateProfile(
+  payload: UpdateProfilePayload,
+): Promise<AuthUser> {
+  const response = await api.patch<MeResponse>("/auth/me", payload);
+  return response.data.data.user;
+}
+
 export async function getMe(): Promise<AuthUser> {
   const response = await api.get<MeResponse>("/auth/me");
   return response.data.data.user;

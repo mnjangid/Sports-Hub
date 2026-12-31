@@ -106,7 +106,6 @@ type LoginInput = {
   password: string;
 };
 
-
 export async function loginUser(input: LoginInput) {
   const email = input.email.trim().toLowerCase();
 
@@ -172,13 +171,18 @@ export async function loginUser(input: LoginInput) {
       universityId: user.universityId,
       fullName: user.fullName,
       email: user.email,
+      rollNumber: user.rollNumber,
+      department: user.department,
+      academicYear: user.academicYear,
+      phoneNumber: user.phoneNumber,
+      gender: user.gender,
+      age: user.age,
+      profilePhotoUrl: user.profilePhotoUrl,
       status: user.status,
       roles,
     },
   };
 }
-
-
 
 export async function getCurrentUser(authUser: AuthTokenPayload) {
   const user = await prisma.user.findUnique({
@@ -217,9 +221,42 @@ export async function getCurrentUser(authUser: AuthTokenPayload) {
     department: user.department,
     academicYear: user.academicYear,
     phoneNumber: user.phoneNumber,
+    gender: user.gender,
+    age: user.age,
     profilePhotoUrl: user.profilePhotoUrl,
     status: user.status,
     createdAt: user.createdAt,
     roles,
   };
+}
+
+export type UpdateProfileInput = {
+  fullName?: string;
+  gender?: string | null;
+  age?: number | null;
+  department?: string | null;
+  academicYear?: string | null;
+  rollNumber?: string | null;
+  phoneNumber?: string | null;
+};
+
+export async function updateProfile(
+  authUser: AuthTokenPayload,
+  input: UpdateProfileInput,
+) {
+  try {
+    await prisma.user.update({
+      where: { id: authUser.userId },
+      data: input,
+    });
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      throw new Error("ROLL_NUMBER_TAKEN");
+    }
+    throw error;
+  }
+  return getCurrentUser(authUser);
 }

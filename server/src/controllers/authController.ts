@@ -3,6 +3,7 @@ import {
   registerUser,
   loginUser,
   getCurrentUser,
+  updateProfile,
 } from "../services/authService.js";
 import { isValidUuid } from "../utils/validation.js";
 
@@ -133,7 +134,7 @@ export async function login(req: Request, res: Response, next: NextFunction) {
 
 export async function me(req: Request, res: Response, next: NextFunction) {
   try {
-    // Prevent caching of authentication/session dat
+    // Prevent caching of authentication/session data
     res.setHeader(
       "Cache-Control",
       "no-store, no-cache, must-revalidate, proxy-revalidate"
@@ -157,6 +158,94 @@ export async function me(req: Request, res: Response, next: NextFunction) {
       res.status(401).json({
         success: false,
         message: "User account not found or inactive.",
+      });
+      return;
+    }
+
+    next(error);
+  }
+}
+
+export async function updateMe(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const authUser = res.locals.authUser;
+    const {
+      fullName,
+      gender,
+      age,
+      department,
+      academicYear,
+      rollNumber,
+      phoneNumber,
+    } = req.body ?? {};
+
+    const text = (v: unknown): string | null =>
+      typeof v === "string" && v.trim() ? v.trim() : null;
+
+    if (
+      fullName !== undefined &&
+      (typeof fullName !== "string" || !fullName.trim())
+    ) {
+      res.status(400).json({
+        success: false,
+        message: "Full name cannot be empty.",
+      });
+      return;
+    }
+
+    if (
+      gender !== undefined &&
+      gender !== null &&
+      !["Male", "Female", "Other"].includes(gender)
+    ) {
+      res.status(400).json({
+        success: false,
+        message: "Invalid gender value.",
+      });
+      return;
+    }
+
+    if (
+      age !== undefined &&
+      age !== null &&
+      (!Number.isInteger(age) || age < 10 || age > 80)
+    ) {
+      res.status(400).json({
+        success: false,
+        message: "Age must be between 10 and 80.",
+      });
+      return;
+    }
+
+    const user = await updateProfile(authUser, {
+      ...(fullName !== undefined ? { fullName: fullName.trim() } : {}),
+      ...(gender !== undefined ? { gender } : {}),
+      ...(age !== undefined ? { age } : {}),
+      ...(department !== undefined ? { department: text(department) } : {}),
+      ...(academicYear !== undefined
+        ? { academicYear: text(academicYear) }
+        : {}),
+      ...(rollNumber !== undefined ? { rollNumber: text(rollNumber) } : {}),
+      ...(phoneNumber !== undefined
+        ? { phoneNumber: text(phoneNumber) }
+        : {}),
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Profile updated",
+      data: { user },
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === "ROLL_NUMBER_TAKEN") {
+      res.status(409).json({
+        success: false,
+        message:
+          "This college ID is already registered to another student.",
       });
       return;
     }
