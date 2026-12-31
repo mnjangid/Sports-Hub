@@ -26,7 +26,11 @@ const GENDERS = ["Male", "Female", "Other"].map((g) => ({
   label: g,
 }));
 
-export default function StudentProfilePage() {
+export default function StudentProfilePage({
+  embedded = false,
+}: {
+  embedded?: boolean;
+}) {
   const { user } = useAppSelector((state) => state.auth);
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
@@ -120,9 +124,15 @@ export default function StudentProfilePage() {
     .toUpperCase();
 
   return (
-    <div className="min-h-screen bg-paper pt-[86px] max-md:pt-0">
-      <DashboardNav />
-      <main className="mx-auto w-full max-w-[860px] px-[34px] pb-[60px] pt-[30px] max-md:px-4 max-md:pb-24 max-md:pt-5">
+    <div className={embedded ? "" : "min-h-screen bg-paper pt-[86px] max-md:pt-0"}>
+      {!embedded && <DashboardNav />}
+      <main
+        className={
+          embedded
+            ? "mx-auto w-full max-w-[860px] pb-10"
+            : "mx-auto w-full max-w-[860px] px-[34px] pb-[60px] pt-[30px] max-md:px-4 max-md:pb-24 max-md:pt-5"
+        }
+      >
         {showDisclaimer && (
           <p
             className={`mb-4 rounded-xl border border-live/40 bg-live/5 px-4 py-3 text-[13.5px] font-bold text-live transition-all duration-[600ms] ${
@@ -319,14 +329,18 @@ export default function StudentProfilePage() {
           </div>
         </form>
 
-        <WorkspaceSwitch currentRole="STUDENT" className="mt-10" />
-        <button
-          type="button"
-          onClick={handleLogout}
-          className="mt-3.5 w-full cursor-pointer rounded-2xl border border-line bg-white py-3.5 font-bold text-live transition hover:bg-subtle"
-        >
-          Log out
-        </button>
+        {!embedded && (
+          <>
+            <WorkspaceSwitch currentRole="STUDENT" className="mt-10" />
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="mt-3.5 w-full rounded-2xl border border-line bg-white py-3.5 font-bold text-live transition hover:bg-subtle"
+            >
+              Log out
+            </button>
+          </>
+        )}
       </main>
 
       <Toast toast={toast} onDismiss={dismiss} />

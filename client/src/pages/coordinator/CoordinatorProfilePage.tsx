@@ -1,21 +1,5 @@
-export default function CoordinatorProfilePage() {
-  return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-[30px] font-extrabold tracking-tight text-ink max-md:text-[25px]">
-          Profile
-        </h1>
-      </div>
+import StudentProfilePage from "../StudentProfilePage";
 
-      <section className="rounded-2xl border border-line bg-white p-10 text-center">
-        <span className="chip">Coming Soon</span>
-        <h2 className="mt-4 font-display text-2xl font-extrabold text-ink">
-          Coming Soon
-        </h2>
-        <p className="mx-auto mt-2 max-w-[460px] text-sm leading-relaxed text-secondary">
-          Coordinator profile settings will be available here soon.
-        </p>
-      </section>
-    </div>
-  );
+export default function CoordinatorProfilePage() {
+  return <StudentProfilePage embedded />;
 }
