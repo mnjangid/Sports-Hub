@@ -189,6 +189,27 @@ export async function createTeam(input: {
   return data.data;
 }
 
+export async function deleteTeam(teamId: string): Promise<void> {
+  await api.delete(`/teams/${teamId}`);
+}
+
+export interface TeamMatchStatusSummary {
+  id: string;
+  teamAId: string;
+  teamBId: string;
+  status: string;
+}
+
+export async function fetchUniversityMatchStatuses(
+  universityId: string,
+): Promise<TeamMatchStatusSummary[]> {
+  const { data } = await api.get<ApiResponse<TeamMatchStatusSummary[]>>(
+    "/matches",
+    { params: { universityId } },
+  );
+  return data.data ?? [];
+}
+
 export async function fetchAllActiveMemberships(
   universityId: string,
   teamId?: string,

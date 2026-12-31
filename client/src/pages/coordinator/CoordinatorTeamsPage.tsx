@@ -4,10 +4,12 @@ import { useAppSelector } from "../../store/hooks";
 import {
   addTeamMember,
   createTeam,
+  deleteTeam,
   fetchAllActiveMemberships,
   fetchAllUniversityTeams,
   fetchMyAssignments,
   fetchTournaments,
+  fetchUniversityMatchStatuses,
   getCoordinatorApiError,
   removeTeamMember,
   searchStudentsForTeam,
@@ -40,6 +42,10 @@ export default function CoordinatorTeamsPage() {
   const [addDebouncedSearch, setAddDebouncedSearch] = useState("");
   const [pendingRemoveMember, setPendingRemoveMember] =
     useState<CoordinatorTeamMember | null>(null);
+  const [deletingTeam, setDeletingTeam] = useState<CoordinatorTeam | null>(
+    null,
+  );
+  const [deleteTeamError, setDeleteTeamError] = useState<string | null>(null);
   const [manageFeedback, setManageFeedback] = useState<{
     type: "success" | "error";
     text: string;
@@ -80,6 +86,12 @@ export default function CoordinatorTeamsPage() {
   const membershipsQuery = useQuery({
     queryKey: ["coordinator-memberships", universityId],
     queryFn: () => fetchAllActiveMemberships(universityId),
+    enabled: Boolean(universityId),
+  });
+
+  const matchStatusesQuery = useQuery({
+    queryKey: ["coordinator-match-statuses", universityId],
+    queryFn: () => fetchUniversityMatchStatuses(universityId),
     enabled: Boolean(universityId),
   });
 
@@ -287,6 +299,49 @@ export default function CoordinatorTeamsPage() {
       });
     },
   });
+
+  const deleteTeamMutation = useMutation({
+    mutationFn: (input: { teamId: string; teamName: string }) =>
+      deleteTeam(input.teamId),
+    onSuccess: (_data, variables) => {
+      setDeletingTeam(null);
+      setDeleteTeamError(null);
+      setSelectedTeamId("");
+      refreshTeamData();
+      setManageFeedback({
+        type: "success",
+        text: `Team "${variables.teamName}" deleted successfully.`,
+      });
+    },
+    onError: (err) => {
+      setDeleteTeamError(
+        getCoordinatorApiError(err, "Unable to delete team."),
+      );
+    },
+  });
+
+  const getTeamDeleteBlockReason = (teamId: string): string | null => {
+    if (matchStatusesQuery.isLoading) {
+      return "Checking match history before allowing deletion…";
+    }
+    if (matchStatusesQuery.isError) {
+      return "Cannot verify match history right now.";
+    }
+    const teamMatches = (matchStatusesQuery.data ?? []).filter(
+      (m) => m.teamAId === teamId || m.teamBId === teamId,
+    );
+    if (
+      teamMatches.some(
+        (m) => m.status === "LIVE" || m.status === "IN_PROGRESS",
+      )
+    ) {
+      return "Cannot delete: this team is participating in an ongoing match.";
+    }
+    if (teamMatches.some((m) => m.status === "COMPLETED")) {
+      return "Cannot delete: this team has already participated in a completed match.";
+    }
+    return null;
+  };
 
   const handleCreateSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -668,7 +723,9 @@ export default function CoordinatorTeamsPage() {
             </div>
 
             {/* Selected Team Details & Roster */}
-            {activeTeam && (
+            {activeTeam && (() => {
+              const deleteBlockReason = getTeamDeleteBlockReason(activeTeam.id);
+              return (
               <div className="space-y-[18px]">
                 <div className="rounded-2xl border border-line bg-white p-[22px]">
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-4">
@@ -694,7 +751,30 @@ export default function CoordinatorTeamsPage() {
                         {" · "}
                         {activeTeamMembers.length} active member(s)
                       </p>
+                      {deleteBlockReason && (
+                        <p className="mt-2 text-xs font-semibold text-live">
+                          {deleteBlockReason}
+                        </p>
+                      )}
                     </div>
+
+                    <button
+                      type="button"
+                      disabled={
+                        Boolean(deleteBlockReason) ||
+                        deleteTeamMutation.isPending
+                      }
+                      onClick={() => {
+                        deleteTeamMutation.reset();
+                        setDeleteTeamError(null);
+                        setManageFeedback(null);
+                        setDeletingTeam(activeTeam);
+                      }}
+                      title={deleteBlockReason ?? "Delete team"}
+                      className="btn btn-outline !px-3.5 !py-2 !text-xs !text-live hover:!bg-[#FDECEA] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Delete Team
+                    </button>
                   </div>
 
                   {manageFeedback && (
@@ -911,11 +991,70 @@ export default function CoordinatorTeamsPage() {
                   </div>
                 </div>
               </div>
-            )}
+              );
+            })()}
           </div>
         )
         }
       </section >
+
+      {/* Delete Team Confirmation Dialog */}
+      {deletingTeam && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-team-title"
+        >
+          <div className="w-full max-w-[460px] rounded-[20px] border border-line bg-white p-6 shadow-menu">
+            <h2
+              id="delete-team-title"
+              className="font-display text-xl font-extrabold text-ink"
+            >
+              Delete &ldquo;{deletingTeam.name}&rdquo;?
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-secondary">
+              This action is permanent and cannot be undone. Deleting a team
+              removes its team membership records as handled by the backend,
+              and teams with existing players or match history cannot be
+              deleted.
+            </p>
+
+            {deleteTeamError && (
+              <div
+                role="alert"
+                className="mt-4 rounded-xl border border-live/20 bg-[#FDECEA] px-4 py-3 text-sm font-semibold text-live"
+              >
+                {deleteTeamError}
+              </div>
+            )}
+
+            <div className="mt-6 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeletingTeam(null)}
+                disabled={deleteTeamMutation.isPending}
+                className="btn btn-outline !px-4 !py-2.5 !text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  deleteTeamMutation.mutate({
+                    teamId: deletingTeam.id,
+                    teamName: deletingTeam.name,
+                  })
+                }
+                disabled={deleteTeamMutation.isPending}
+                className="btn !bg-live !px-5 !py-2.5 !text-sm !text-white hover:opacity-90 disabled:opacity-65"
+              >
+                {deleteTeamMutation.isPending ? "Deleting..." : "Delete Team"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div >
   );
 }
