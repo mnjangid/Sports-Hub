@@ -205,46 +205,51 @@ export async function updateTeam(
 }
 
 export async function deleteTeam(id: string) {
-  const team = await prisma.team.findUnique({
-    where: { id },
-    select: {
-      id: true,
-      _count: {
-        select: {
-          memberships: true,
-          matchesAsTeamA: true,
-          matchesAsTeamB: true,
-          matchesWon: true,
-          battingInnings: true,
-          bowlingInnings: true,
-        },
-      },
-    },
-  });
-
-  if (!team) {
-    throw new AppError(404, "Team not found.");
-  }
-
-  const counts = team._count;
-  const hasDependencies =
-    counts.memberships > 0 ||
-    counts.matchesAsTeamA > 0 ||
-    counts.matchesAsTeamB > 0 ||
-    counts.matchesWon > 0 ||
-    counts.battingInnings > 0 ||
-    counts.bowlingInnings > 0;
-
-  if (hasDependencies) {
-    throw new AppError(
-      409,
-      "Team has players or match history. It cannot be deleted.",
-    );
-  }
-
   try {
-    return await prisma.team.delete({
-      where: { id },
+    return await prisma.$transaction(async (tx) => {
+      const team = await tx.team.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          _count: {
+            select: {
+              matchesAsTeamA: true,
+              matchesAsTeamB: true,
+              matchesWon: true,
+              battingInnings: true,
+              bowlingInnings: true,
+            },
+          },
+        },
+      });
+
+      if (!team) {
+        throw new AppError(404, "Team not found.");
+      }
+
+      const counts = team._count;
+
+      const hasMatchHistory =
+        counts.matchesAsTeamA > 0 ||
+        counts.matchesAsTeamB > 0 ||
+        counts.matchesWon > 0 ||
+        counts.battingInnings > 0 ||
+        counts.bowlingInnings > 0;
+
+      if (hasMatchHistory) {
+        throw new AppError(
+          409,
+          "Team has match history. It cannot be deleted.",
+        );
+      }
+
+      await tx.teamMembership.deleteMany({
+        where: { teamId: id },
+      });
+
+      return await tx.team.delete({
+        where: { id },
+      });
     });
   } catch (error) {
     handlePrismaError(error);

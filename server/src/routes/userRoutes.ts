@@ -10,7 +10,7 @@ const router = Router();
 router.get(
   "/",
   authMiddleware,
-  requireRole("ADMIN"),
+  requireRole("STUDENT", "COORDINATOR", "ADMIN"),
   getStudents,
 );
 
