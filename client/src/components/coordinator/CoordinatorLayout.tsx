@@ -6,6 +6,7 @@ import { getValidRoles } from "../../lib/roles";
 import { useAppDispatch, useAppSelector } from "../../store/hooks";
 import { logout } from "../../store/slices/authSlice";
 import WorkspaceSwitch from "../auth/WorkspaceSwitch";
+import StumpsMenuIcon from "../UI/StumpsMenuIcon";
 
 interface NavItem {
   label: string;
@@ -216,9 +217,7 @@ export default function CoordinatorLayout() {
                 aria-label="Open navigation"
                 className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-line bg-white text-ink hover:bg-subtle lg:hidden"
               >
-                <svg viewBox="0 0 24 24" className="h-5 w-5 stroke-current" fill="none" strokeWidth="2.2" strokeLinecap="round">
-                  <path d="M4 7h16M4 12h16M4 17h10" />
-                </svg>
+                <StumpsMenuIcon open={sidebarOpen} />
               </button>
               <div className="flex items-center gap-2.5">
                 <span className="chip">Cricket Coordinator</span>

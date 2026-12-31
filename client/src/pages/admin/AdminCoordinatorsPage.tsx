@@ -318,11 +318,11 @@ export default function AdminCoordinatorsPage() {
                                 e.stopPropagation();
                                 setProfileView(student);
                               }}
-                              className="text-xs font-bold text-secondary hover:text-primary hover:underline"
+                              className="text-xs font-bold text-secondary hover:text-primary hover:underline cursor-pointer"
                             >
                               View profile
                             </span>
-                            <span className="text-xs font-bold text-primary">
+                            <span className="text-xs font-bold text-primary cursor-pointer">
                               {isSelected ? "Selected" : "Select"}
                             </span>
                           </span>

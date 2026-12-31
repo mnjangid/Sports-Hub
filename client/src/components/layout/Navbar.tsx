@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { scrollToTarget } from "../../hooks/useLenis";
 import LogoMark from "./LogoMark";
+import StumpsMenuIcon from "../UI/StumpsMenuIcon";
 
 const links = [
   { label: "Live Scores", to: "/live" },
@@ -29,9 +30,7 @@ export default function Navbar() {
           onClick={() => setOpen(!open)}
           className="hidden h-11 w-11 max-md:h-10 max-md:w-10 items-center justify-center rounded-xl border border-line bg-white max-md:absolute max-md:left-3 max-md:flex"
         >
-          <svg viewBox="0 0 24 24" className="h-5 w-5 stroke-ink" fill="none" strokeWidth="2.2" strokeLinecap="round">
-            <path d="M4 7h16M4 12h16M4 17h10" />
-          </svg>
+          <StumpsMenuIcon open={open} className="h-5 w-5 text-ink" />
         </button>
 
         <Link to="/" className="flex items-center gap-2.5 max-md:absolute max-md:left-1/2 max-md:-translate-x-1/2">
