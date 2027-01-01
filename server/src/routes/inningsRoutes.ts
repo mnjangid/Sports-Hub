@@ -23,6 +23,16 @@ router.get("/", inningsController.listInnings);
 router.get("/:id", inningsController.getInnings);
 
 router.patch(
+  "/:id/batting-pair",
+  authMiddleware,
+  requireRole("ADMIN", "COORDINATOR"),
+  requireTournamentSportAccess({
+    resource: "innings",
+  }),
+  inningsController.updateBattingPair
+);
+
+router.patch(
   "/:id",
   authMiddleware,
   requireRole("ADMIN", "COORDINATOR"),

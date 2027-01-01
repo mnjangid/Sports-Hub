@@ -170,7 +170,9 @@
 import type { Request, Response, NextFunction } from "express";
 import { Prisma, InningsStatus } from "../../generated/prisma/client.js";
 import * as inningsService from "../services/inningService.js";
+import { AppError } from "../utils/appError.js";
 import { requireValidUuid } from "../utils/validation.js";
+import { broadcastToMatch } from "../websocket/matchRooms.js";
 
 const INNINGS_STATUSES = [
   "NOT_STARTED",
@@ -365,6 +367,61 @@ export async function deleteInnings(
       return;
     }
 
+    next(err);
+  }
+}
+
+export async function updateBattingPair(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const id = requireValidUuid(req.params.id, "id");
+    const authUser = res.locals.authUser;
+
+    if (!authUser?.userId) {
+      throw new AppError(401, "Authentication required.");
+    }
+
+    const strikerId = requireValidUuid(req.body?.strikerId, "strikerId");
+    const nonStrikerId = requireValidUuid(req.body?.nonStrikerId, "nonStrikerId");
+
+    if (req.body?.expectedStrikerId === undefined) {
+      throw new AppError(400, "expectedStrikerId is required (null if unset).");
+    }
+    if (req.body?.expectedNonStrikerId === undefined) {
+      throw new AppError(400, "expectedNonStrikerId is required (null if unset).");
+    }
+
+    const expectedStrikerId =
+      req.body.expectedStrikerId === null
+        ? null
+        : requireValidUuid(req.body.expectedStrikerId, "expectedStrikerId");
+
+    const expectedNonStrikerId =
+      req.body.expectedNonStrikerId === null
+        ? null
+        : requireValidUuid(req.body.expectedNonStrikerId, "expectedNonStrikerId");
+
+    const innings = await inningsService.updateBattingPair(id, authUser.userId, {
+      strikerId,
+      nonStrikerId,
+      expectedStrikerId,
+      expectedNonStrikerId,
+    });
+
+    broadcastToMatch(innings.matchId, {
+      type: "SCORE_UPDATED",
+      matchId: innings.matchId,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Batting pair updated successfully.",
+      data: innings,
+    });
+  } catch (err) {
     next(err);
   }
 }

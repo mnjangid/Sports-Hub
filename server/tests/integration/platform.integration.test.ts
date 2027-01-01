@@ -1377,13 +1377,39 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
     body: { status: "IN_PROGRESS" },
   });
 
-  await prisma.innings.update({
-    where: { id: cricketInningsId },
-    data: {
-      currentStrikerId: player1Id,
-      currentNonStrikerId: player2Id,
+  // Stage 2: Set opening batting pair via PATCH /api/innings/:id/batting-pair
+  const setPairRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}/batting-pair`,
+    {
+      token: adminToken,
+      body: {
+        strikerId: player1Id,
+        nonStrikerId: player2Id,
+        expectedStrikerId: null,
+        expectedNonStrikerId: null,
+      },
     },
-  });
+  );
+  assert.equal(setPairRes.status, 200);
+  assert.equal(setPairRes.json.data.currentStrikerId, player1Id);
+  assert.equal(setPairRes.json.data.currentNonStrikerId, player2Id);
+
+  // Stale expected pair must return 409
+  const stalePairRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}/batting-pair`,
+    {
+      token: adminToken,
+      body: {
+        strikerId: player2Id,
+        nonStrikerId: player1Id,
+        expectedStrikerId: null,
+        expectedNonStrikerId: null,
+      },
+    },
+  );
+  assert.equal(stalePairRes.status, 409);
 
   const scoreRes = await request("POST", "/api/score-events", {
     token: adminToken,

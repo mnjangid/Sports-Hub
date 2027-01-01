@@ -2,6 +2,8 @@
 import { Prisma, InningsStatus } from "../../generated/prisma/client.js";
 import { prisma } from "../db/prisma.js";
 import { AppError } from "../utils/appError.js";
+import logger from "../utils/logger.js";
+import { withSerializationRetry } from "./scoreEventService.js";
 
 type CreateInningsInput = {
   matchId: string;
@@ -212,4 +214,135 @@ export async function deleteInnings(id: string) {
   return prisma.innings.delete({
     where: { id },
   });
+}
+
+export interface UpdateBattingPairInput {
+  strikerId: string;
+  nonStrikerId: string;
+  expectedStrikerId: string | null;
+  expectedNonStrikerId: string | null;
+}
+
+export async function updateBattingPair(
+  id: string,
+  updatedBy: string,
+  input: UpdateBattingPairInput,
+) {
+  const {
+    strikerId,
+    nonStrikerId,
+    expectedStrikerId,
+    expectedNonStrikerId,
+  } = input;
+
+  if (strikerId === nonStrikerId) {
+    throw new AppError(400, "Striker and non-striker must be different players.");
+  }
+
+  const result = await withSerializationRetry(() =>
+    prisma.$transaction(
+      async (tx) => {
+        const innings = await tx.innings.findUnique({
+          where: { id },
+          include: {
+            match: {
+              select: {
+                id: true,
+                status: true,
+                tournamentSportId: true,
+              },
+            },
+          },
+        });
+
+        if (!innings) {
+          throw new AppError(404, "Innings not found.");
+        }
+
+        if (innings.status !== "IN_PROGRESS") {
+          throw new AppError(409, "Innings is not in progress.");
+        }
+
+        if (innings.match.status !== "LIVE") {
+          throw new AppError(409, "Match is not live.");
+        }
+
+        if (
+          innings.currentStrikerId !== expectedStrikerId ||
+          innings.currentNonStrikerId !== expectedNonStrikerId
+        ) {
+          throw new AppError(
+            409,
+            "Current batting pair has changed. Please refresh and try again.",
+          );
+        }
+
+        const memberships = await tx.teamMembership.findMany({
+          where: {
+            userId: { in: [strikerId, nonStrikerId] },
+            teamId: innings.battingTeamId,
+            tournamentSportId: innings.match.tournamentSportId,
+            status: "ACTIVE",
+          },
+          select: { userId: true },
+        });
+
+        const activeIds = new Set(memberships.map((m) => m.userId));
+        if (!activeIds.has(strikerId) || !activeIds.has(nonStrikerId)) {
+          throw new AppError(
+            400,
+            "Both batters must be active members of the batting team.",
+          );
+        }
+
+        const previousDismissal = await tx.scoreEvent.findFirst({
+          where: {
+            inningsId: id,
+            dismissedPlayerId: { in: [strikerId, nonStrikerId] },
+          },
+          select: { dismissedPlayerId: true },
+        });
+
+        if (previousDismissal) {
+          throw new AppError(
+            409,
+            "Cannot select a player who has already been dismissed in this innings.",
+          );
+        }
+
+        const updatedInnings = await tx.innings.update({
+          where: { id },
+          data: {
+            currentStrikerId: strikerId,
+            currentNonStrikerId: nonStrikerId,
+          },
+        });
+
+        return {
+          updatedInnings,
+          matchId: innings.matchId,
+          oldPair: {
+            strikerId: innings.currentStrikerId,
+            nonStrikerId: innings.currentNonStrikerId,
+          },
+        };
+      },
+      {
+        isolationLevel: "Serializable",
+      },
+    ),
+  );
+
+  logger.info("Manual batting pair updated", {
+    inningsId: id,
+    matchId: result.matchId,
+    updatedBy,
+    oldPair: result.oldPair,
+    newPair: {
+      strikerId,
+      nonStrikerId,
+    },
+  });
+
+  return result.updatedInnings;
 }

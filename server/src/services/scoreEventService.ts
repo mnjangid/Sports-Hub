@@ -54,7 +54,7 @@ function isSerializationConflict(error: unknown): boolean {
   );
 }
 
-async function withSerializationRetry<T>(
+export async function withSerializationRetry<T>(
   operation: () => Promise<T>,
   maxRetries = 3,
 ): Promise<T> {
@@ -88,6 +88,50 @@ interface StrikeRotationInput {
   battersCrossed: boolean;
   incomingBatterId: string | null;
   wicketsBefore: number;
+}
+
+function validateDeliveryRunConsistency(input: {
+  runsOffBat: number;
+  extras: number;
+  completedRuns: number;
+  extraType: ExtraType | null;
+  dismissalType: DismissalType | null;
+}) {
+  const { runsOffBat, extras, completedRuns, extraType, dismissalType } = input;
+
+  if (
+    (extraType === "WIDE" || extraType === "NO_BALL") &&
+    completedRuns > runsOffBat + extras - 1
+  ) {
+    throw new AppError(
+      400,
+      "Completed runs cannot exceed runs available after the wide or no-ball penalty.",
+    );
+  }
+
+  if (!dismissalType) {
+    return;
+  }
+
+  const penaltyRuns =
+    extraType === "WIDE" || extraType === "NO_BALL" ? 1 : 0;
+
+  if (
+    dismissalType === "RUN_OUT" ||
+    dismissalType === "OBSTRUCTING_FIELD"
+  ) {
+    if (runsOffBat + extras !== completedRuns + penaltyRuns) {
+      throw new AppError(
+        400,
+        "Runs for run-out or obstructing-the-field must match completed runs plus any wide or no-ball penalty.",
+      );
+    }
+  } else if (runsOffBat + extras !== penaltyRuns || completedRuns !== 0) {
+    throw new AppError(
+      400,
+      "Only the 1-run wide or no-ball penalty is allowed on this dismissal.",
+    );
+  }
 }
 
 function calculateCreditedRuns(input: {
@@ -309,16 +353,6 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
       throw new AppError(400, "A no-ball must include at least 1 extra run.");
     }
 
-    if (
-      (extraType === "WIDE" || extraType === "NO_BALL") &&
-      completedRuns > runsOffBat + extras - 1
-    ) {
-      throw new AppError(
-        400,
-        "Completed runs cannot exceed runs available after the wide or no-ball penalty.",
-      );
-    }
-
     //  Validate dismissal according to cricket laws.
 
     if (dismissalType) {
@@ -360,27 +394,15 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
           `Dismissal type ${dismissalType} is not permitted on this delivery.`,
         );
       }
-
-      const penaltyRuns =
-        extraType === "WIDE" || extraType === "NO_BALL" ? 1 : 0;
-
-      if (
-        dismissalType === "RUN_OUT" ||
-        dismissalType === "OBSTRUCTING_FIELD"
-      ) {
-        if (runsOffBat + extras !== completedRuns + penaltyRuns) {
-          throw new AppError(
-            400,
-            "Runs for run-out or obstructing-the-field must match completed runs plus any wide or no-ball penalty.",
-          );
-        }
-      } else if (runsOffBat + extras !== penaltyRuns || completedRuns !== 0) {
-        throw new AppError(
-          400,
-          "Only the 1-run wide or no-ball penalty is allowed on this dismissal.",
-        );
-      }
     }
+
+    validateDeliveryRunConsistency({
+      runsOffBat,
+      extras,
+      completedRuns,
+      extraType,
+      dismissalType,
+    });
   }
 
   const totalRuns = runsOffBat + extras;
@@ -756,6 +778,14 @@ export async function updateScoreEvent(
               "Extras type is required when extras are recorded.",
             );
           }
+
+          validateDeliveryRunConsistency({
+            runsOffBat: updatedRunsOffBat,
+            extras: updatedExtras,
+            completedRuns: existingEvent.completedRuns,
+            extraType: existingEvent.extraType,
+            dismissalType: existingEvent.dismissalType,
+          });
         }
 
         const previousValues = {

@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { prisma } from "../src/db/prisma.js";
-import { createScoreEvent } from "../src/services/scoreEventService.js";
+import { createScoreEvent, updateScoreEvent } from "../src/services/scoreEventService.js";
 import { AppError } from "../src/utils/appError.js";
 
 const INNINGS_ID = "11111111-1111-4111-8111-111111111111";
@@ -636,4 +636,112 @@ test("15. Serialization conflict (P2034) retries and succeeds", async () => {
   assert.equal(getAttempts(), 2);
   assert.equal(state.totalRuns, 2);
   assert.equal(state.totalBalls, 1);
+});
+
+test("16. updateScoreEvent enforces wide, no-ball, and dismissal run-consistency rules", async () => {
+  const setupUpdateTx = (existingEvent: {
+    id: string;
+    inningsId: string;
+    eventType: "DELIVERY" | "PENALTY_RUNS";
+    extraType: "WIDE" | "NO_BALL" | "BYE" | "LEG_BYE" | "PENALTY" | null;
+    dismissalType: "BOWLED" | "CAUGHT" | "RUN_OUT" | "STUMPED" | "OBSTRUCTING_FIELD" | null;
+    runsOffBat: number;
+    extras: number;
+    completedRuns: number;
+  }) => {
+    const originalTx = prisma.$transaction;
+    restorers.push(() => {
+      prisma.$transaction = originalTx;
+    });
+
+    prisma.$transaction = (async (fn: (tx: unknown) => Promise<unknown>) => {
+      const tx = {
+        scoreEvent: {
+          findUnique: async () => ({ ...existingEvent }),
+          update: async ({ data }: { data: { runsOffBat: number; extras: number } }) => ({
+            ...existingEvent,
+            ...data,
+          }),
+          findMany: async () => [],
+        },
+        innings: {
+          findUnique: async () => ({
+            id: INNINGS_ID,
+            status: "IN_PROGRESS",
+            match: { id: MATCH_ID, status: "LIVE" },
+          }),
+          update: async () => ({ id: INNINGS_ID, totalRuns: 0 }),
+        },
+        scoreEventRevision: {
+          create: async () => ({ id: "rev-1" }),
+        },
+      };
+      return fn(tx);
+    }) as unknown as typeof prisma.$transaction;
+  };
+
+  // WIDE with completedRuns: 1 cannot be corrected down to extras: 1 (completedRuns > runsOffBat + extras - 1)
+  setupUpdateTx({
+    id: "evt-1",
+    inningsId: INNINGS_ID,
+    eventType: "DELIVERY",
+    extraType: "WIDE",
+    dismissalType: null,
+    runsOffBat: 0,
+    extras: 2,
+    completedRuns: 1,
+  });
+  await assert.rejects(
+    () => updateScoreEvent("evt-1", "editor-1", { extras: 1, reason: "Fix wide extras" }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 400,
+  );
+
+  // RUN_OUT with completedRuns: 1 cannot be corrected to runsOffBat: 4
+  setupUpdateTx({
+    id: "evt-2",
+    inningsId: INNINGS_ID,
+    eventType: "DELIVERY",
+    extraType: null,
+    dismissalType: "RUN_OUT",
+    runsOffBat: 1,
+    extras: 0,
+    completedRuns: 1,
+  });
+  await assert.rejects(
+    () => updateScoreEvent("evt-2", "editor-1", { runsOffBat: 4, reason: "Invalid run-out runs" }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 400,
+  );
+
+  // CAUGHT dismissal cannot be corrected to non-zero runsOffBat
+  setupUpdateTx({
+    id: "evt-3",
+    inningsId: INNINGS_ID,
+    eventType: "DELIVERY",
+    extraType: null,
+    dismissalType: "CAUGHT",
+    runsOffBat: 0,
+    extras: 0,
+    completedRuns: 0,
+  });
+  await assert.rejects(
+    () => updateScoreEvent("evt-3", "editor-1", { runsOffBat: 1, reason: "Invalid caught runs" }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 400,
+  );
+
+  // Valid correction on a non-dismissal wide delivery succeeds
+  setupUpdateTx({
+    id: "evt-4",
+    inningsId: INNINGS_ID,
+    eventType: "DELIVERY",
+    extraType: "WIDE",
+    dismissalType: null,
+    runsOffBat: 0,
+    extras: 2,
+    completedRuns: 1,
+  });
+  const res = await updateScoreEvent("evt-4", "editor-1", {
+    extras: 3,
+    reason: "Extra overthrow run on wide",
+  });
+  assert.equal(res.scoreEvent.extras, 3);
 });
