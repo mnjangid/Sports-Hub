@@ -33,6 +33,16 @@ router.patch(
 );
 
 router.patch(
+  "/:id/bowler",
+  authMiddleware,
+  requireRole("ADMIN", "COORDINATOR"),
+  requireTournamentSportAccess({
+    resource: "innings",
+  }),
+  inningsController.updateBowler
+);
+
+router.patch(
   "/:id",
   authMiddleware,
   requireRole("ADMIN", "COORDINATOR"),

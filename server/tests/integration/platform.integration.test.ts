@@ -1499,6 +1499,48 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
   );
   assert.equal(stalePairRes.status, 409);
 
+  // Stage 3B: Set current bowler via PATCH /api/innings/:id/bowler
+  const setBowlerRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}/bowler`,
+    {
+      token: adminToken,
+      body: {
+        bowlerId: player3Id,
+        expectedBowlerId: null,
+      },
+    },
+  );
+  assert.equal(setBowlerRes.status, 200);
+  assert.equal(setBowlerRes.json.data.currentBowlerId, player3Id);
+
+  // Stale expectedBowlerId must return 409
+  const staleBowlerRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}/bowler`,
+    {
+      token: adminToken,
+      body: {
+        bowlerId: player3Id,
+        expectedBowlerId: null,
+      },
+    },
+  );
+  assert.equal(staleBowlerRes.status, 409);
+
+  // Mismatched bowlerId on delivery must return 409
+  const mismatchedBowlerDeliveryRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: cricketInningsId,
+      bowlerId: player1Id,
+      runsOffBat: 1,
+      extras: 0,
+      completedRuns: 1,
+    },
+  });
+  assert.equal(mismatchedBowlerDeliveryRes.status, 409);
+
   const scoreRes = await request("POST", "/api/score-events", {
     token: adminToken,
     body: {
@@ -1518,10 +1560,12 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
     token: adminToken,
     body: {
       inningsId: cricketInningsId,
-      bowlerId: player1Id, // batting team player cannot bowl
-      runsOffBat: 1,
+      runsOffBat: 0,
       extras: 0,
-      completedRuns: 1,
+      completedRuns: 0,
+      dismissedPlayerId: player1Id,
+      dismissalType: "CAUGHT",
+      incomingBatterId: player3Id, // bowling team player cannot bat
     },
   });
   assert.equal(failedScoreRes.status, 400);

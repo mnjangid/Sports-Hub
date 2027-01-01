@@ -15,6 +15,7 @@ const BATTER_1 = "aaaa1111-1111-4111-8111-111111111111";
 const BATTER_2 = "aaaa2222-2222-4222-8222-222222222222";
 const BATTER_3 = "aaaa3333-3333-4333-8333-333333333333";
 const BOWLER_1 = "bbbb1111-1111-4111-8111-111111111111";
+const BOWLER_2 = "bbbb2222-2222-4222-8222-222222222222";
 
 type Restorer = () => void;
 const restorers: Restorer[] = [];
@@ -36,6 +37,7 @@ interface MockInningsState {
   totalBalls: number;
   currentStrikerId: string | null;
   currentNonStrikerId: string | null;
+  currentBowlerId: string | null;
   match: {
     id: string;
     status: "SCHEDULED" | "LIVE" | "COMPLETED" | "CANCELLED";
@@ -44,6 +46,7 @@ interface MockInningsState {
     tournamentSportId: string;
     totalOvers: number | null;
     playersPerSide: number;
+    maxOversPerBowler: number | null;
   };
 }
 
@@ -51,6 +54,7 @@ interface MockOptions {
   innings?: Partial<MockInningsState>;
   memberships?: Array<{ userId: string; teamId: string; tournamentSportId?: string }>;
   dismissedPlayers?: string[];
+  deliveries?: Array<{ bowlerId: string | null; isLegalDelivery: boolean; eventType?: "DELIVERY" | "PENALTY_RUNS" }>;
   lastSequenceNumber?: number;
   failFirstWithP2034?: boolean;
 }
@@ -67,6 +71,7 @@ function setupMockTransaction(opts: MockOptions = {}) {
     totalBalls: 0,
     currentStrikerId: BATTER_1,
     currentNonStrikerId: BATTER_2,
+    currentBowlerId: BOWLER_1,
     match: {
       id: MATCH_ID,
       status: "LIVE",
@@ -75,6 +80,7 @@ function setupMockTransaction(opts: MockOptions = {}) {
       tournamentSportId: TOURNAMENT_SPORT_ID,
       totalOvers: 20,
       playersPerSide: 11,
+      maxOversPerBowler: 4,
     },
     ...opts.innings,
   };
@@ -123,6 +129,9 @@ function setupMockTransaction(opts: MockOptions = {}) {
           if ("currentNonStrikerId" in data) {
             state.currentNonStrikerId = (data.currentNonStrikerId as string | null) ?? null;
           }
+          if ("currentBowlerId" in data) {
+            state.currentBowlerId = (data.currentBowlerId as string | null) ?? null;
+          }
           if ("status" in data && data.status) {
             state.status = data.status as MockInningsState["status"];
           }
@@ -159,6 +168,8 @@ function setupMockTransaction(opts: MockOptions = {}) {
           }
           return null;
         },
+        findMany: async () =>
+          (opts.deliveries ?? []).filter((d) => (d.eventType ?? "DELIVERY") === "DELIVERY"),
         aggregate: async () => ({
           _max: { sequenceNumber: seq > 0 ? seq : null },
         }),
@@ -762,6 +773,7 @@ test("17. All-out uses match.playersPerSide - 1 wickets (e.g. 5-a-side all-out a
         tournamentSportId: TOURNAMENT_SPORT_ID,
         totalOvers: 10,
         playersPerSide: 5,
+        maxOversPerBowler: 2,
       },
     },
   });
@@ -795,6 +807,7 @@ test("18. Last legal ball (totalOvers * 6) completes innings, clears batting pai
         tournamentSportId: TOURNAMENT_SPORT_ID,
         totalOvers: 2,
         playersPerSide: 11,
+        maxOversPerBowler: 1,
       },
     },
   });
@@ -839,6 +852,7 @@ test("19. Wicket on the final legal ball of the innings does not require incomin
         tournamentSportId: TOURNAMENT_SPORT_ID,
         totalOvers: 1,
         playersPerSide: 11,
+        maxOversPerBowler: 1,
       },
     },
   });
@@ -858,5 +872,98 @@ test("19. Wicket on the final legal ball of the innings does not require incomin
   assert.equal(state.status, "COMPLETED");
   assert.equal(state.currentStrikerId, null);
   assert.equal(state.currentNonStrikerId, null);
+  assert.equal(state.currentBowlerId, null);
   assert.equal(result.nextBattingPair, null);
+});
+
+test("20. Rejects DELIVERY when currentBowlerId is unset (409) or mismatched bowlerId is sent (409)", async () => {
+  setupMockTransaction({ innings: { currentBowlerId: null } });
+  await assert.rejects(
+    () =>
+      createScoreEvent({
+        inningsId: INNINGS_ID,
+        runsOffBat: 0,
+        extras: 0,
+        completedRuns: 0,
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 409,
+  );
+
+  setupMockTransaction({ innings: { currentBowlerId: BOWLER_1 } });
+  await assert.rejects(
+    () =>
+      createScoreEvent({
+        inningsId: INNINGS_ID,
+        bowlerId: BOWLER_2,
+        runsOffBat: 0,
+        extras: 0,
+        completedRuns: 0,
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 409,
+  );
+});
+
+test("21. Clears currentBowlerId after each completed over", async () => {
+  const { state } = setupMockTransaction({ innings: { totalBalls: 5, currentBowlerId: BOWLER_1 } });
+
+  await createScoreEvent({
+    inningsId: INNINGS_ID,
+    runsOffBat: 0,
+    extras: 0,
+    completedRuns: 0,
+  });
+
+  assert.equal(state.totalBalls, 6);
+  assert.equal(state.status, "IN_PROGRESS");
+  assert.equal(state.currentBowlerId, null);
+});
+
+test("22. Enforces consecutive over and maxOversPerBowler rules from ScoreEvents", async () => {
+  // BOWLER_1 bowled over 0 (6 legal balls), cannot bowl over 1
+  setupMockTransaction({
+    innings: { totalBalls: 6, currentBowlerId: BOWLER_1 },
+    deliveries: Array.from({ length: 6 }, () => ({ bowlerId: BOWLER_1, isLegalDelivery: true })),
+  });
+  await assert.rejects(
+    () =>
+      createScoreEvent({
+        inningsId: INNINGS_ID,
+        runsOffBat: 0,
+        extras: 0,
+        completedRuns: 0,
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 409,
+  );
+
+  // BOWLER_1 bowled over 0, BOWLER_2 bowled over 1, maxOversPerBowler = 1 -> BOWLER_1 cannot bowl over 2
+  setupMockTransaction({
+    innings: {
+      totalBalls: 12,
+      currentBowlerId: BOWLER_1,
+      match: {
+        id: MATCH_ID,
+        status: "LIVE",
+        teamAId: BATTING_TEAM_ID,
+        teamBId: BOWLING_TEAM_ID,
+        tournamentSportId: TOURNAMENT_SPORT_ID,
+        totalOvers: 4,
+        playersPerSide: 11,
+        maxOversPerBowler: 1,
+      },
+    },
+    deliveries: [
+      ...Array.from({ length: 6 }, () => ({ bowlerId: BOWLER_1, isLegalDelivery: true })),
+      ...Array.from({ length: 6 }, () => ({ bowlerId: BOWLER_2, isLegalDelivery: true })),
+    ],
+  });
+  await assert.rejects(
+    () =>
+      createScoreEvent({
+        inningsId: INNINGS_ID,
+        runsOffBat: 0,
+        extras: 0,
+        completedRuns: 0,
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 409,
+  );
 });

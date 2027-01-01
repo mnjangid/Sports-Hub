@@ -426,3 +426,47 @@ export async function updateBattingPair(
   }
 }
 
+export async function updateBowler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const id = requireValidUuid(req.params.id, "id");
+    const authUser = res.locals.authUser;
+
+    if (!authUser?.userId) {
+      throw new AppError(401, "Authentication required.");
+    }
+
+    const bowlerId = requireValidUuid(req.body?.bowlerId, "bowlerId");
+
+    if (req.body?.expectedBowlerId === undefined) {
+      throw new AppError(400, "expectedBowlerId is required (null if unset).");
+    }
+
+    const expectedBowlerId =
+      req.body.expectedBowlerId === null
+        ? null
+        : requireValidUuid(req.body.expectedBowlerId, "expectedBowlerId");
+
+    const innings = await inningsService.updateBowler(id, authUser.userId, {
+      bowlerId,
+      expectedBowlerId,
+    });
+
+    broadcastToMatch(innings.matchId, {
+      type: "SCORE_UPDATED",
+      matchId: innings.matchId,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Bowler updated successfully.",
+      data: innings,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+

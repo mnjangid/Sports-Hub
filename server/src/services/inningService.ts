@@ -3,7 +3,10 @@ import { Prisma, InningsStatus } from "../../generated/prisma/client.js";
 import { prisma } from "../db/prisma.js";
 import { AppError } from "../utils/appError.js";
 import logger from "../utils/logger.js";
-import { withSerializationRetry } from "./scoreEventService.js";
+import {
+  validateBowlerEligibilityForInnings,
+  withSerializationRetry,
+} from "./scoreEventService.js";
 
 type CreateInningsInput = {
   matchId: string;
@@ -240,9 +243,21 @@ export async function updateInnings(
     }
   }
 
+  const clearPointers =
+    input.status === "COMPLETED" || input.status === "DECLARED"
+      ? {
+          currentStrikerId: null,
+          currentNonStrikerId: null,
+          currentBowlerId: null,
+        }
+      : {};
+
   return prisma.innings.update({
     where: { id },
-    data: { status: input.status },
+    data: {
+      status: input.status,
+      ...clearPointers,
+    },
   });
 }
 
@@ -386,6 +401,106 @@ export async function updateBattingPair(
       strikerId,
       nonStrikerId,
     },
+  });
+
+  return result.updatedInnings;
+}
+
+export interface UpdateBowlerInput {
+  bowlerId: string;
+  expectedBowlerId: string | null;
+}
+
+export async function updateBowler(
+  id: string,
+  updatedBy: string,
+  input: UpdateBowlerInput,
+) {
+  const { bowlerId, expectedBowlerId } = input;
+
+  const result = await withSerializationRetry(() =>
+    prisma.$transaction(
+      async (tx) => {
+        const innings = await tx.innings.findUnique({
+          where: { id },
+          include: {
+            match: {
+              select: {
+                id: true,
+                status: true,
+                tournamentSportId: true,
+                maxOversPerBowler: true,
+              },
+            },
+          },
+        });
+
+        if (!innings) {
+          throw new AppError(404, "Innings not found.");
+        }
+
+        if (innings.status !== "IN_PROGRESS") {
+          throw new AppError(409, "Innings is not in progress.");
+        }
+
+        if (innings.match.status !== "LIVE") {
+          throw new AppError(409, "Match is not live.");
+        }
+
+        if (innings.currentBowlerId !== expectedBowlerId) {
+          throw new AppError(
+            409,
+            "Current bowler has changed. Please refresh and try again.",
+          );
+        }
+
+        const membership = await tx.teamMembership.findFirst({
+          where: {
+            userId: bowlerId,
+            teamId: innings.bowlingTeamId,
+            tournamentSportId: innings.match.tournamentSportId,
+            status: "ACTIVE",
+          },
+          select: { userId: true },
+        });
+
+        if (!membership) {
+          throw new AppError(
+            400,
+            "Bowler must be an active member of the bowling team.",
+          );
+        }
+
+        await validateBowlerEligibilityForInnings(tx, {
+          inningsId: id,
+          bowlerId,
+          totalBalls: innings.totalBalls,
+          maxOversPerBowler: innings.match.maxOversPerBowler,
+        });
+
+        const updatedInnings = await tx.innings.update({
+          where: { id },
+          data: { currentBowlerId: bowlerId },
+        });
+
+        return {
+          updatedInnings,
+          matchId: innings.matchId,
+          oldBowlerId: innings.currentBowlerId,
+        };
+      },
+      {
+        isolationLevel: "Serializable",
+      },
+    ),
+  );
+
+  logger.info("Current bowler updated", {
+    inningsId: id,
+    matchId: result.matchId,
+    updatedBy,
+    oldBowlerId: result.oldBowlerId,
+    newBowlerId: bowlerId,
   });
 
   return result.updatedInnings;

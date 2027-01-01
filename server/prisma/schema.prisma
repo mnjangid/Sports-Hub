@@ -172,6 +172,7 @@ model User {
 
   currentStrikerInnings    Innings[] @relation("CurrentStriker")
   currentNonStrikerInnings Innings[] @relation("CurrentNonStriker")
+  currentBowlerInnings     Innings[] @relation("CurrentBowler")
 
   scoreRevisions ScoreEventRevision[] @relation("RevisionEditor")
 
@@ -394,12 +395,14 @@ model Innings {
 
   currentStrikerId    String? @db.Uuid
   currentNonStrikerId String? @db.Uuid
+  currentBowlerId     String? @db.Uuid
 
   match       Match @relation(fields: [matchId], references: [id], onDelete: Restrict)
   battingTeam Team  @relation("BattingTeam", fields: [battingTeamId], references: [id], onDelete: Restrict)
   bowlingTeam Team  @relation("BowlingTeam", fields: [bowlingTeamId], references: [id], onDelete: Restrict)
   currentStriker User? @relation("CurrentStriker", fields: [currentStrikerId], references: [id], onDelete: Restrict)
   currentNonStriker User? @relation("CurrentNonStriker", fields: [currentNonStrikerId], references: [id], onDelete: Restrict)
+  currentBowler User? @relation("CurrentBowler", fields: [currentBowlerId], references: [id], onDelete: Restrict)
 
   scoreEvents ScoreEvent[]
 

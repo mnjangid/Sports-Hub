@@ -1,3 +1,4 @@
+import { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../db/prisma.js";
 import { AppError } from "../utils/appError.js";
 import { requireValidUuid } from "../utils/validation.js";
@@ -214,6 +215,81 @@ function calculateNextBattingPair(input: StrikeRotationInput): BattingPair | nul
   };
 }
 
+export async function validateBowlerEligibilityForInnings(
+  tx: Prisma.TransactionClient,
+  params: {
+    inningsId: string;
+    bowlerId: string;
+    totalBalls: number;
+    maxOversPerBowler: number | null;
+  },
+) {
+  const { inningsId, bowlerId, totalBalls, maxOversPerBowler } = params;
+
+  const deliveries = await tx.scoreEvent.findMany({
+    where: {
+      inningsId,
+      eventType: "DELIVERY",
+    },
+    orderBy: { sequenceNumber: "asc" },
+    select: {
+      bowlerId: true,
+      isLegalDelivery: true,
+    },
+  });
+
+  const oversBowledByBowler = new Map<string, Set<number>>();
+  const bowlersInOver = new Map<number, Set<string>>();
+  let legalBallsBefore = 0;
+
+  for (const delivery of deliveries) {
+    const overIndex = Math.floor(legalBallsBefore / 6);
+    if (delivery.bowlerId) {
+      let bowlerOvers = oversBowledByBowler.get(delivery.bowlerId);
+      if (!bowlerOvers) {
+        bowlerOvers = new Set<number>();
+        oversBowledByBowler.set(delivery.bowlerId, bowlerOvers);
+      }
+      bowlerOvers.add(overIndex);
+
+      let overBowlers = bowlersInOver.get(overIndex);
+      if (!overBowlers) {
+        overBowlers = new Set<string>();
+        bowlersInOver.set(overIndex, overBowlers);
+      }
+      overBowlers.add(delivery.bowlerId);
+    }
+
+    if (delivery.isLegalDelivery) {
+      legalBallsBefore += 1;
+    }
+  }
+
+  const currentOverIndex = Math.floor(totalBalls / 6);
+  const previousOverIndex = currentOverIndex - 1;
+
+  if (previousOverIndex >= 0) {
+    const previousOverBowlers = bowlersInOver.get(previousOverIndex);
+    if (previousOverBowlers?.has(bowlerId)) {
+      throw new AppError(
+        409,
+        "A bowler who bowled in the previous over cannot bowl the next over.",
+      );
+    }
+  }
+
+  if (maxOversPerBowler !== null) {
+    const bowlerOvers = oversBowledByBowler.get(bowlerId);
+    const alreadyCountedThisOver = bowlerOvers?.has(currentOverIndex) ?? false;
+    if (!alreadyCountedThisOver && (bowlerOvers?.size ?? 0) >= maxOversPerBowler) {
+      throw new AppError(
+        409,
+        "Bowler has already reached the maximum overs per bowler limit.",
+      );
+    }
+  }
+}
+
 export async function createScoreEvent(input: CreateScoreEventInput) {
   const {
     inningsId,
@@ -313,14 +389,9 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
   // 3. Validate normal delivery
 
   if (eventType === "DELIVERY") {
-    if (!bowlerId) {
-      throw new AppError(
-        400,
-        "Bowler is required for a delivery.",
-      );
+    if (bowlerId !== null) {
+      requireValidUuid(bowlerId, "bowlerId");
     }
-
-    requireValidUuid(bowlerId, "bowlerId");
     if (dismissedPlayerId) requireValidUuid(dismissedPlayerId, "dismissedPlayerId");
     if (incomingBatterId) requireValidUuid(incomingBatterId, "incomingBatterId");
 
@@ -488,6 +559,7 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
 
         const strikerId = innings.currentStrikerId;
         const nonStrikerId = innings.currentNonStrikerId;
+        const currentBowlerId = innings.currentBowlerId;
 
         if (eventType === "DELIVERY") {
           if (!strikerId || !nonStrikerId) {
@@ -499,6 +571,20 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
 
           if (strikerId === nonStrikerId) {
             throw new AppError(409, "Invalid current batting pair.");
+          }
+
+          if (!currentBowlerId) {
+            throw new AppError(
+              409,
+              "Current bowler has not been set for this innings.",
+            );
+          }
+
+          if (bowlerId !== null && bowlerId !== currentBowlerId) {
+            throw new AppError(
+              409,
+              "Submitted bowlerId does not match the current bowler.",
+            );
           }
 
           if (
@@ -526,7 +612,7 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
             );
           }
 
-          const playerIdsToCheck = [strikerId, nonStrikerId, bowlerId!];
+          const playerIdsToCheck = [strikerId, nonStrikerId, currentBowlerId];
           if (incomingBatterId) {
             playerIdsToCheck.push(incomingBatterId);
           }
@@ -553,13 +639,20 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
           if (
             !isActiveMember(strikerId, battingTeamId) ||
             !isActiveMember(nonStrikerId, battingTeamId) ||
-            !isActiveMember(bowlerId!, bowlingTeamId)
+            !isActiveMember(currentBowlerId, bowlingTeamId)
           ) {
             throw new AppError(
               400,
               "One or more players are not active members of the correct team.",
             );
           }
+
+          await validateBowlerEligibilityForInnings(tx, {
+            inningsId,
+            bowlerId: currentBowlerId,
+            totalBalls: innings.totalBalls,
+            maxOversPerBowler: match.maxOversPerBowler,
+          });
 
           if (dismissedPlayerId && incomingBatterId) {
             // Validate incoming batter belongs to batting team.
@@ -612,7 +705,7 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
 
             strikerId: eventType === "DELIVERY" ? strikerId : null,
             nonStrikerId: eventType === "DELIVERY" ? nonStrikerId : null,
-            bowlerId,
+            bowlerId: eventType === "DELIVERY" ? currentBowlerId : null,
 
             runsOffBat,
             extras,
@@ -630,6 +723,8 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
         const isAllOut = Boolean(
           dismissedPlayerId && innings.wickets + 1 >= maxWickets,
         );
+        const overEnded =
+          isLegalDelivery && (innings.totalBalls + 1) % 6 === 0;
         const inningsCompleted = isAllOut || isOversCompleted;
 
         const nextBattingPair = inningsCompleted
@@ -670,11 +765,13 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
               ? {
                   currentStrikerId: null,
                   currentNonStrikerId: null,
+                  currentBowlerId: null,
                 }
               : eventType === "DELIVERY"
                 ? {
                     currentStrikerId: nextBattingPair?.strikerId ?? null,
                     currentNonStrikerId: nextBattingPair?.nonStrikerId ?? null,
+                    ...(overEnded ? { currentBowlerId: null } : {}),
                   }
                 : {}),
             status: inningsCompleted ? "COMPLETED" : "IN_PROGRESS",
