@@ -152,7 +152,7 @@ export default function RolesCurve() {
     const g = drag.current;
     if (!g.active) return;
     g.active = false;
-    if (e.pointerType !== "mouse") setPaused(false);
+    setPaused(false);
 
     const dx = e.clientX - g.x;
     let target = Math.round(pos.current.v);
@@ -161,6 +161,12 @@ export default function RolesCurve() {
       target -= Math.sign(dx);
     }
     animateTo(target);
+  };
+
+  // Pause only while the mouse rests on something clickable, not the whole section.
+  const hoverPause = {
+    onPointerEnter: (e: React.PointerEvent) => e.pointerType === "mouse" && setPaused(true),
+    onPointerLeave: () => setPaused(false),
   };
 
   const arrow =
@@ -175,11 +181,7 @@ export default function RolesCurve() {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerEnd}
         onPointerCancel={onPointerEnd}
-        onPointerEnter={(e) => e.pointerType === "mouse" && setPaused(true)}
-        onPointerLeave={(e) => {
-          onPointerEnd(e);
-          setPaused(false);
-        }}
+        onPointerLeave={onPointerEnd}
         onFocus={(e) => e.target.matches(":focus-visible") && setPaused(true)}
         onBlur={() => setPaused(false)}
         onKeyDown={(e) => {
@@ -202,6 +204,7 @@ export default function RolesCurve() {
                 itemRefs.current[i] = el;
               }}
               type="button"
+              {...hoverPause}
               aria-label={role.name}
               aria-current={i === current}
               onClick={() => !drag.current.moved && goTo(i)}
@@ -219,7 +222,7 @@ export default function RolesCurve() {
         </div>
 
         <div className="absolute inset-x-0 bottom-[5%] z-[5] mx-auto flex max-w-[640px] items-center gap-3 px-4 text-center text-white">
-          <button type="button" className={arrow} onClick={() => step(-1)} aria-label="Previous role">
+          <button type="button" className={arrow} onClick={() => step(-1)} aria-label="Previous role" {...hoverPause}>
             ‹
           </button>
           <div ref={textRef} className="min-h-[104px] min-w-0 flex-1" aria-live={paused ? "polite" : "off"}>
@@ -232,7 +235,7 @@ export default function RolesCurve() {
               {roles[current].desc}
             </p>
           </div>
-          <button type="button" className={arrow} onClick={() => step(1)} aria-label="Next role">
+          <button type="button" className={arrow} onClick={() => step(1)} aria-label="Next role" {...hoverPause}>
             ›
           </button>
         </div>
