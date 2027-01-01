@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { heroSlides } from "../../data/landing";
 import { scrollToTarget } from "../../hooks/useLenis.ts";
+import RotatingWord from "./RotatingWord";
 
 function ScrollHint() {
   const [visible, setVisible] = useState(true);
@@ -29,7 +30,7 @@ function ScrollHint() {
       type="button"
       aria-label="Scroll to explore more"
       onClick={() => scrollToTarget("#collage")}
-      className={`absolute bottom-[34px] left-1/2 z-[3] flex -translate-x-1/2 flex-col items-center gap-1.5 text-white transition-all duration-700 ${
+      className={`absolute bottom-[34px] left-1/2 z-[3] flex -translate-x-1/2 flex-col items-center gap-1.5 text-white transition-all duration-700 max-md:bottom-[24px] ${
         visible ? "translate-y-0 opacity-100" : "pointer-events-none translate-y-3.5 opacity-0"
       }`}
     >
@@ -78,16 +79,16 @@ export default function Hero() {
         />
       ))}
       <div className="absolute inset-0 z-[2] bg-gradient-to-b from-ink/55 via-ink/35 to-ink/65" />
-      <div className="relative z-[3] px-6 pt-24 text-center">
-        <h1 className="mx-auto max-w-[900px] font-display text-[clamp(38px,6vw,76px)] font-extrabold leading-[1.05] text-white">
-          Making campus sport organisation{" "}
-          <em className="text-hero-accent">simpler</em> than ever before.
+      <div className="relative z-[3] px-6 pt-24 text-center max-md:px-5 max-md:pt-20">
+        <h1 className="mx-auto max-w-[820px] font-display text-[clamp(30px,4.6vw,65px)] font-extrabold leading-[1.12] text-white max-md:max-w-[340px] max-md:text-[32px] max-md:leading-[1.18]">
+          Making campus sport organisation <RotatingWord /> <br/>than ever before.
         </h1>
-        <div className="mt-9 flex flex-wrap justify-center gap-3.5">
-          <Link to="/live" className="btn btn-white">Watch live</Link>
-          <button className="btn btn-outline-w" onClick={() => scrollToTarget("#journey")}>
-            See how it works
-          </button>
+        <div className="mt-8 flex flex-wrap justify-center gap-3.5 max-md:mt-7 max-md:gap-3">
+          <Link to="/register" className="btn btn-white">Start Journey</Link>
+          <Link to="/live" className="btn btn-outline-w">See Live Scores</Link>
+          {/* <button className="btn btn-outline-w" onClick={() => scrollToTarget("/live")}>
+            See Live Scores
+          </button> */}
         </div>
       </div>
       <ScrollHint />

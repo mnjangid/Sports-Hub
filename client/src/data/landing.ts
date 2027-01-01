@@ -1,8 +1,10 @@
 export const heroSlides = [
-  "/images/hero-cricket.webp",
   "/images/hero-football.webp",
-  "/images/hero-basketball.webp",
-  "/images/hero-kabaddi.webp",
+  "/images/hero-4-kabaddi.webp",
+  "/images/hero-cricket.webp",
+  "/images/hero-3-basketball.webp",
+  "/images/hero-5-training.webp",
+  "/images/hero-2-football.webp",
 ];
 
 export const collageImages = [
