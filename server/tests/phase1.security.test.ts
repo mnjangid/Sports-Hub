@@ -447,10 +447,17 @@ test("PATCH /api/innings/:id blocks direct totalRuns/wickets/totalBalls edits an
   stubMethod(prisma.innings, "findUnique", (async () => ({
     id: INNINGS_1,
     matchId: MATCH_1,
+    inningsNumber: 1,
+    battingTeamId: "team-a",
     status: "NOT_STARTED",
     match: {
       id: MATCH_1,
       status: "LIVE",
+      teamAId: "team-a",
+      teamBId: "team-b",
+      totalOvers: 20,
+      tossWinnerTeamId: "team-a",
+      tossDecision: "BAT",
       tournamentSport: {
         sportId: SPORT_A,
         universityId: UNIV_A,

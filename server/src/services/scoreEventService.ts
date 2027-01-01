@@ -88,6 +88,7 @@ interface StrikeRotationInput {
   battersCrossed: boolean;
   incomingBatterId: string | null;
   wicketsBefore: number;
+  maxWickets: number;
 }
 
 function validateDeliveryRunConsistency(input: {
@@ -160,13 +161,14 @@ function calculateNextBattingPair(input: StrikeRotationInput): BattingPair | nul
     dismissedPlayerId,
     incomingBatterId,
     wicketsBefore,
+    maxWickets,
   } = input;
 
   let nextStrikerId = strikerId;
   let nextNonStrikerId = nonStrikerId;
 
   // All-out: no batting pair remains.
-  if (dismissedPlayerId && wicketsBefore + 1 >= 10) {
+  if (dismissedPlayerId && wicketsBefore + 1 >= maxWickets) {
     return null;
   }
 
@@ -432,12 +434,18 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
         }
 
         if (
-          dismissedPlayerId &&
-          innings.wickets + 1 < 10 &&
-          !incomingBatterId
+          innings.match.totalOvers === null ||
+          !Number.isInteger(innings.match.totalOvers) ||
+          innings.match.totalOvers <= 0
         ) {
-          throw new AppError(400, "Incoming batter is required when a wicket falls.");
+          throw new AppError(
+            409,
+            "Match totalOvers must be set before scoring.",
+          );
         }
+
+        const maxLegalBalls = innings.match.totalOvers * 6;
+        const maxWickets = innings.match.playersPerSide - 1;
 
         if (innings.status !== "IN_PROGRESS") {
           throw new AppError(409, "Innings is not in progress.");
@@ -446,6 +454,25 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
         if (innings.match.status !== "LIVE") {
           throw new AppError(409, "Match is not live.");
         }
+
+        if (innings.totalBalls >= maxLegalBalls) {
+          throw new AppError(
+            409,
+            "Innings has already completed its allocated overs.",
+          );
+        }
+
+  const isOversCompleted =
+    isLegalDelivery && innings.totalBalls + 1 >= maxLegalBalls;
+
+  if (
+    dismissedPlayerId &&
+    innings.wickets + 1 < maxWickets &&
+    !isOversCompleted &&
+    !incomingBatterId
+  ) {
+    throw new AppError(400, "Incoming batter is required when a wicket falls.");
+  }
 
         const { battingTeamId, bowlingTeamId, match } = innings;
 
@@ -600,8 +627,14 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
           },
         });
 
-        const nextBattingPair =
-          eventType === "DELIVERY" && strikerId && nonStrikerId
+        const isAllOut = Boolean(
+          dismissedPlayerId && innings.wickets + 1 >= maxWickets,
+        );
+        const inningsCompleted = isAllOut || isOversCompleted;
+
+        const nextBattingPair = inningsCompleted
+          ? null
+          : eventType === "DELIVERY" && strikerId && nonStrikerId
             ? calculateNextBattingPair({
                 strikerId,
                 nonStrikerId,
@@ -613,6 +646,7 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
                 battersCrossed,
                 incomingBatterId: incomingBatterId ?? null,
                 wicketsBefore: innings.wickets,
+                maxWickets,
               })
             : null;
 
@@ -632,16 +666,18 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
             totalBalls: {
               increment: isLegalDelivery ? 1 : 0,
             },
-            ...(eventType === "DELIVERY"
+            ...(inningsCompleted
               ? {
-                  currentStrikerId: nextBattingPair?.strikerId ?? null,
-                  currentNonStrikerId: nextBattingPair?.nonStrikerId ?? null,
+                  currentStrikerId: null,
+                  currentNonStrikerId: null,
                 }
-              : {}),
-            status:
-              dismissedPlayerId && innings.wickets + 1 >= 10
-                ? "COMPLETED"
-                : "IN_PROGRESS",
+              : eventType === "DELIVERY"
+                ? {
+                    currentStrikerId: nextBattingPair?.strikerId ?? null,
+                    currentNonStrikerId: nextBattingPair?.nonStrikerId ?? null,
+                  }
+                : {}),
+            status: inningsCompleted ? "COMPLETED" : "IN_PROGRESS",
           },
         });
 

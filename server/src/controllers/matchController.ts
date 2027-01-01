@@ -243,12 +243,50 @@ export async function createMatch(
         : undefined;
     const teamAId = requireValidUuid(req.body?.teamAId, "teamAId");
     const teamBId = requireValidUuid(req.body?.teamBId, "teamBId");
-    const { venue, scheduledAt } = req.body;
+    const { venue, scheduledAt, totalOvers, playersPerSide, maxOversPerBowler } = req.body;
 
     if (teamAId === teamBId) {
       res.status(400).json({
         success: false,
         message: "A team cannot play against itself",
+      });
+      return;
+    }
+
+    if (
+      totalOvers !== undefined &&
+      (typeof totalOvers !== "number" || !Number.isInteger(totalOvers) || totalOvers <= 0)
+    ) {
+      res.status(400).json({
+        success: false,
+        message: "totalOvers must be a positive integer",
+      });
+      return;
+    }
+
+    if (
+      playersPerSide !== undefined &&
+      (typeof playersPerSide !== "number" ||
+        !Number.isInteger(playersPerSide) ||
+        playersPerSide < 2 ||
+        playersPerSide > 11)
+    ) {
+      res.status(400).json({
+        success: false,
+        message: "playersPerSide must be an integer between 2 and 11",
+      });
+      return;
+    }
+
+    if (
+      maxOversPerBowler !== undefined &&
+      (typeof maxOversPerBowler !== "number" ||
+        !Number.isInteger(maxOversPerBowler) ||
+        maxOversPerBowler < 1)
+    ) {
+      res.status(400).json({
+        success: false,
+        message: "maxOversPerBowler must be a positive integer",
       });
       return;
     }
@@ -279,6 +317,9 @@ export async function createMatch(
       teamBId,
       ...(venue !== undefined && { venue }),
       ...(scheduledDate !== undefined && { scheduledAt: scheduledDate }),
+      ...(totalOvers !== undefined && { totalOvers }),
+      ...(playersPerSide !== undefined && { playersPerSide }),
+      ...(maxOversPerBowler !== undefined && { maxOversPerBowler }),
     });
 
     res.status(201).json({ success: true, data: match });
@@ -370,12 +411,69 @@ export async function updateMatch(
       tossWinnerTeamId,
       tossDecision,
       totalOvers,
+      playersPerSide,
+      maxOversPerBowler,
     } = req.body;
 
     const validWinnerTeamId =
       winnerTeamId !== undefined && winnerTeamId !== null
         ? requireValidUuid(winnerTeamId, "winnerTeamId")
         : winnerTeamId;
+
+    const validTossWinnerTeamId =
+      tossWinnerTeamId !== undefined
+        ? requireValidUuid(tossWinnerTeamId, "tossWinnerTeamId")
+        : undefined;
+
+    if (
+      tossDecision !== undefined &&
+      tossDecision !== "BAT" &&
+      tossDecision !== "BOWL"
+    ) {
+      res.status(400).json({
+        success: false,
+        message: "tossDecision must be BAT or BOWL",
+      });
+      return;
+    }
+
+    if (
+      totalOvers !== undefined &&
+      (typeof totalOvers !== "number" || !Number.isInteger(totalOvers) || totalOvers <= 0)
+    ) {
+      res.status(400).json({
+        success: false,
+        message: "totalOvers must be a positive integer",
+      });
+      return;
+    }
+
+    if (
+      playersPerSide !== undefined &&
+      (typeof playersPerSide !== "number" ||
+        !Number.isInteger(playersPerSide) ||
+        playersPerSide < 2 ||
+        playersPerSide > 11)
+    ) {
+      res.status(400).json({
+        success: false,
+        message: "playersPerSide must be an integer between 2 and 11",
+      });
+      return;
+    }
+
+    if (
+      maxOversPerBowler !== undefined &&
+      (typeof maxOversPerBowler !== "number" ||
+        !Number.isInteger(maxOversPerBowler) ||
+        maxOversPerBowler < 1)
+    ) {
+      res.status(400).json({
+        success: false,
+        message: "maxOversPerBowler must be a positive integer",
+      });
+      return;
+    }
 
     if (status !== undefined && !MATCH_STATUSES.includes(status)) {
       res.status(400).json({
@@ -432,9 +530,11 @@ export async function updateMatch(
       ...(status !== undefined && { status: status as MatchStatus }),
       ...(validWinnerTeamId !== undefined && { winnerTeamId: validWinnerTeamId }),
       ...(resultDescription !== undefined && { resultDescription }),
-      ...(tossWinnerTeamId !== undefined && { tossWinnerTeamId }),
+      ...(validTossWinnerTeamId !== undefined && { tossWinnerTeamId: validTossWinnerTeamId }),
       ...(tossDecision !== undefined && { tossDecision }),
       ...(totalOvers !== undefined && { totalOvers }),
+      ...(playersPerSide !== undefined && { playersPerSide }),
+      ...(maxOversPerBowler !== undefined && { maxOversPerBowler }),
     });
 
     res.status(200).json({ success: true, data: updated });

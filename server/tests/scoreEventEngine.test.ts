@@ -42,6 +42,8 @@ interface MockInningsState {
     teamAId: string;
     teamBId: string;
     tournamentSportId: string;
+    totalOvers: number | null;
+    playersPerSide: number;
   };
 }
 
@@ -71,6 +73,8 @@ function setupMockTransaction(opts: MockOptions = {}) {
       teamAId: BATTING_TEAM_ID,
       teamBId: BOWLING_TEAM_ID,
       tournamentSportId: TOURNAMENT_SPORT_ID,
+      totalOvers: 20,
+      playersPerSide: 11,
     },
     ...opts.innings,
   };
@@ -744,4 +748,115 @@ test("16. updateScoreEvent enforces wide, no-ball, and dismissal run-consistency
     reason: "Extra overthrow run on wide",
   });
   assert.equal(res.scoreEvent.extras, 3);
+});
+
+test("17. All-out uses match.playersPerSide - 1 wickets (e.g. 5-a-side all-out at 4 wickets)", async () => {
+  const { state } = setupMockTransaction({
+    innings: {
+      wickets: 3,
+      match: {
+        id: MATCH_ID,
+        status: "LIVE",
+        teamAId: BATTING_TEAM_ID,
+        teamBId: BOWLING_TEAM_ID,
+        tournamentSportId: TOURNAMENT_SPORT_ID,
+        totalOvers: 10,
+        playersPerSide: 5,
+      },
+    },
+  });
+
+  const result = await createScoreEvent({
+    inningsId: INNINGS_ID,
+    bowlerId: BOWLER_1,
+    runsOffBat: 0,
+    extras: 0,
+    completedRuns: 0,
+    dismissedPlayerId: BATTER_1,
+    dismissalType: "BOWLED",
+  });
+
+  assert.equal(state.wickets, 4);
+  assert.equal(state.status, "COMPLETED");
+  assert.equal(state.currentStrikerId, null);
+  assert.equal(state.currentNonStrikerId, null);
+  assert.equal(result.nextBattingPair, null);
+});
+
+test("18. Last legal ball (totalOvers * 6) completes innings, clears batting pair, and rejects further events", async () => {
+  const { state } = setupMockTransaction({
+    innings: {
+      totalBalls: 11,
+      match: {
+        id: MATCH_ID,
+        status: "LIVE",
+        teamAId: BATTING_TEAM_ID,
+        teamBId: BOWLING_TEAM_ID,
+        tournamentSportId: TOURNAMENT_SPORT_ID,
+        totalOvers: 2,
+        playersPerSide: 11,
+      },
+    },
+  });
+
+  const result = await createScoreEvent({
+    inningsId: INNINGS_ID,
+    bowlerId: BOWLER_1,
+    runsOffBat: 1,
+    extras: 0,
+    completedRuns: 1,
+  });
+
+  assert.equal(state.totalBalls, 12);
+  assert.equal(state.status, "COMPLETED");
+  assert.equal(state.currentStrikerId, null);
+  assert.equal(state.currentNonStrikerId, null);
+  assert.equal(result.nextBattingPair, null);
+
+  await assert.rejects(
+    () =>
+      createScoreEvent({
+        inningsId: INNINGS_ID,
+        bowlerId: BOWLER_1,
+        runsOffBat: 0,
+        extras: 0,
+        completedRuns: 0,
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 409,
+  );
+});
+
+test("19. Wicket on the final legal ball of the innings does not require incomingBatterId", async () => {
+  const { state } = setupMockTransaction({
+    innings: {
+      totalBalls: 5,
+      wickets: 0,
+      match: {
+        id: MATCH_ID,
+        status: "LIVE",
+        teamAId: BATTING_TEAM_ID,
+        teamBId: BOWLING_TEAM_ID,
+        tournamentSportId: TOURNAMENT_SPORT_ID,
+        totalOvers: 1,
+        playersPerSide: 11,
+      },
+    },
+  });
+
+  const result = await createScoreEvent({
+    inningsId: INNINGS_ID,
+    bowlerId: BOWLER_1,
+    runsOffBat: 0,
+    extras: 0,
+    completedRuns: 0,
+    dismissedPlayerId: BATTER_1,
+    dismissalType: "BOWLED",
+  });
+
+  assert.equal(state.wickets, 1);
+  assert.equal(state.totalBalls, 6);
+  assert.equal(state.status, "COMPLETED");
+  assert.equal(state.currentStrikerId, null);
+  assert.equal(state.currentNonStrikerId, null);
+  assert.equal(result.nextBattingPair, null);
 });

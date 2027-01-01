@@ -148,7 +148,15 @@ export async function updateInnings(
     where: { id },
     include: {
       match: {
-        select: { id: true, status: true },
+        select: {
+          id: true,
+          status: true,
+          teamAId: true,
+          teamBId: true,
+          totalOvers: true,
+          tossWinnerTeamId: true,
+          tossDecision: true,
+        },
       },
     },
   });
@@ -177,6 +185,42 @@ export async function updateInnings(
         409,
         "Match must be LIVE before starting an innings",
       );
+    }
+
+    if (
+      innings.match.totalOvers === null ||
+      !Number.isInteger(innings.match.totalOvers) ||
+      innings.match.totalOvers <= 0
+    ) {
+      throw new AppError(
+        409,
+        "Match totalOvers must be set before starting an innings",
+      );
+    }
+
+    if (innings.inningsNumber === 1) {
+      const { tossWinnerTeamId, tossDecision, teamAId, teamBId } = innings.match;
+
+      if (!tossWinnerTeamId || (tossDecision !== "BAT" && tossDecision !== "BOWL")) {
+        throw new AppError(
+          409,
+          "Match toss must be recorded before starting innings 1",
+        );
+      }
+
+      const expectedBattingTeamId =
+        tossDecision === "BAT"
+          ? tossWinnerTeamId
+          : tossWinnerTeamId === teamAId
+            ? teamBId
+            : teamAId;
+
+      if (innings.battingTeamId !== expectedBattingTeamId) {
+        throw new AppError(
+          409,
+          "Innings 1 batting team does not match the match toss decision",
+        );
+      }
     }
 
     const activeOtherInnings = await prisma.innings.findFirst({

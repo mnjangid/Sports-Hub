@@ -659,7 +659,12 @@ test("2. Populated two-university tenant isolation, RBAC, CoordinatorAssignment 
   ).json.data.id as string;
   await request("PATCH", `/api/matches/${matchAId}`, {
     token: coordAToken,
-    body: { status: "LIVE" },
+    body: {
+      status: "LIVE",
+      totalOvers: 20,
+      tossWinnerTeamId: teamA1Id,
+      tossDecision: "BAT",
+    },
   });
   const inningsAId = (
     await request("POST", "/api/innings", {
@@ -1372,10 +1377,93 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
     token: adminToken,
     body: { status: "LIVE" },
   });
-  await request("PATCH", `/api/innings/${cricketInningsId}`, {
+
+  // Stage 3A: Starting innings without totalOvers and toss is rejected (409)
+  const startWithoutTossRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}`,
+    {
+      token: adminToken,
+      body: { status: "IN_PROGRESS" },
+    },
+  );
+  assert.equal(startWithoutTossRes.status, 409);
+
+  // Set toss with wrong batting team for innings 1 -> start rejected (409)
+  const firstOversRes = await request("PATCH", `/api/matches/${cricketMatchId}`, {
     token: adminToken,
-    body: { status: "IN_PROGRESS" },
+    body: {
+      totalOvers: 10,
+      playersPerSide: 3,
+      tossWinnerTeamId: cTeam1Id,
+      tossDecision: "BAT",
+    },
   });
+  assert.equal(firstOversRes.status, 200);
+  assert.equal(firstOversRes.json.data.maxOversPerBowler, 4); // max(ceil(10/5)=2, ceil(10/3)=4)
+
+  // Invalid maxOversPerBowler override (2 * 3 < 10) -> 400
+  const badBowlerCapRes = await request("PATCH", `/api/matches/${cricketMatchId}`, {
+    token: adminToken,
+    body: { maxOversPerBowler: 2 },
+  });
+  assert.equal(badBowlerCapRes.status, 400);
+
+  // Recalculate when totalOvers changes without override, then accept valid override
+  const recalcOversRes = await request("PATCH", `/api/matches/${cricketMatchId}`, {
+    token: adminToken,
+    body: { totalOvers: 6 },
+  });
+  assert.equal(recalcOversRes.status, 200);
+  assert.equal(recalcOversRes.json.data.maxOversPerBowler, 2); // max(ceil(6/5)=2, ceil(6/3)=2)
+
+  const wrongTossBattingRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}`,
+    {
+      token: adminToken,
+      body: { status: "IN_PROGRESS" },
+    },
+  );
+  assert.equal(wrongTossBattingRes.status, 409);
+
+  // Set matching toss (cTeam2Id BAT) and start innings 1
+  const validMatchUpdateRes = await request(
+    "PATCH",
+    `/api/matches/${cricketMatchId}`,
+    {
+      token: adminToken,
+      body: {
+        totalOvers: 1,
+        maxOversPerBowler: 1,
+        tossWinnerTeamId: cTeam2Id,
+        tossDecision: "BAT",
+      },
+    },
+  );
+  assert.equal(validMatchUpdateRes.status, 200);
+  assert.equal(validMatchUpdateRes.json.data.maxOversPerBowler, 1);
+
+  const startInningsRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}`,
+    {
+      token: adminToken,
+      body: { status: "IN_PROGRESS" },
+    },
+  );
+  assert.equal(startInningsRes.status, 200);
+
+  // Once innings has started, changing toss/totalOvers/playersPerSide/maxOversPerBowler is blocked (409)
+  const lockedMatchRes = await request(
+    "PATCH",
+    `/api/matches/${cricketMatchId}`,
+    {
+      token: adminToken,
+      body: { maxOversPerBowler: 1 },
+    },
+  );
+  assert.equal(lockedMatchRes.status, 409);
 
   // Stage 2: Set opening batting pair via PATCH /api/innings/:id/batting-pair
   const setPairRes = await request(

@@ -10,6 +10,9 @@ type CreateMatchInput = {
   teamBId: string;
   venue?: string;
   scheduledAt?: Date;
+  totalOvers?: number;
+  playersPerSide?: number;
+  maxOversPerBowler?: number;
 };
 
 type ListMatchesInput = {
@@ -29,10 +32,87 @@ type UpdateMatchInput = {
   tossWinnerTeamId?: string | null; 
   tossDecision?: string | null; 
   totalOvers?: number | null;
+  playersPerSide?: number;
+  maxOversPerBowler?: number;
 };
 
+function computeDefaultMaxOversPerBowler(
+  totalOvers: number,
+  playersPerSide: number,
+): number {
+  return Math.max(
+    Math.ceil(totalOvers / 5),
+    Math.ceil(totalOvers / playersPerSide),
+  );
+}
+
+function validateMaxOversPerBowler(
+  maxOversPerBowler: number,
+  totalOvers: number,
+  playersPerSide: number,
+) {
+  if (!Number.isInteger(maxOversPerBowler) || maxOversPerBowler < 1) {
+    throw new AppError(400, "maxOversPerBowler must be a positive integer");
+  }
+
+  if (maxOversPerBowler > totalOvers) {
+    throw new AppError(
+      400,
+      "maxOversPerBowler cannot exceed totalOvers",
+    );
+  }
+
+  if (maxOversPerBowler * playersPerSide < totalOvers) {
+    throw new AppError(
+      400,
+      "maxOversPerBowler * playersPerSide must be at least totalOvers",
+    );
+  }
+}
+
 export async function createMatch(input: CreateMatchInput) {
-  const { tournamentSportId, tournamentId, teamAId, teamBId, venue, scheduledAt } = input;
+  const {
+    tournamentSportId,
+    tournamentId,
+    teamAId,
+    teamBId,
+    venue,
+    scheduledAt,
+    totalOvers,
+    playersPerSide,
+    maxOversPerBowler,
+  } = input;
+
+  if (
+    totalOvers !== undefined &&
+    (!Number.isInteger(totalOvers) || totalOvers <= 0)
+  ) {
+    throw new AppError(400, "totalOvers must be a positive integer");
+  }
+
+  if (
+    playersPerSide !== undefined &&
+    (!Number.isInteger(playersPerSide) || playersPerSide < 2 || playersPerSide > 11)
+  ) {
+    throw new AppError(400, "playersPerSide must be an integer between 2 and 11");
+  }
+
+  const effectivePlayersPerSide = playersPerSide ?? 11;
+
+  if (maxOversPerBowler !== undefined && totalOvers === undefined) {
+    throw new AppError(
+      400,
+      "totalOvers is required when maxOversPerBowler is specified",
+    );
+  }
+
+  if (totalOvers !== undefined && maxOversPerBowler !== undefined) {
+    validateMaxOversPerBowler(
+      maxOversPerBowler,
+      totalOvers,
+      effectivePlayersPerSide,
+    );
+  }
 
   const tournamentSport = await prisma.tournamentSport.findUnique({
     where: { id: tournamentSportId },
@@ -90,6 +170,13 @@ export async function createMatch(input: CreateMatchInput) {
 
   if (venue !== undefined) data.venue = venue;
   if (scheduledAt !== undefined) data.scheduledAt = scheduledAt;
+  if (totalOvers !== undefined) {
+    data.totalOvers = totalOvers;
+    data.maxOversPerBowler =
+      maxOversPerBowler ??
+      computeDefaultMaxOversPerBowler(totalOvers, effectivePlayersPerSide);
+  }
+  if (playersPerSide !== undefined) data.playersPerSide = playersPerSide;
 
   return prisma.match.create({
     data,
@@ -214,6 +301,119 @@ export async function updateMatch(
     );
   }
 
+  if (input.totalOvers !== undefined) {
+    if (
+      input.totalOvers === null ||
+      !Number.isInteger(input.totalOvers) ||
+      input.totalOvers <= 0
+    ) {
+      throw new AppError(400, "totalOvers must be a positive integer");
+    }
+  }
+
+  if (input.playersPerSide !== undefined) {
+    if (
+      !Number.isInteger(input.playersPerSide) ||
+      input.playersPerSide < 2 ||
+      input.playersPerSide > 11
+    ) {
+      throw new AppError(
+        400,
+        "playersPerSide must be an integer between 2 and 11",
+      );
+    }
+  }
+
+  if (input.tossWinnerTeamId !== undefined) {
+    if (
+      input.tossWinnerTeamId === null ||
+      (input.tossWinnerTeamId !== match.teamAId &&
+        input.tossWinnerTeamId !== match.teamBId)
+    ) {
+      throw new AppError(
+        400,
+        "tossWinnerTeamId must be one of the two teams in this match",
+      );
+    }
+  }
+
+  if (input.tossDecision !== undefined) {
+    if (input.tossDecision !== "BAT" && input.tossDecision !== "BOWL") {
+      throw new AppError(400, "tossDecision must be BAT or BOWL");
+    }
+  }
+
+  const nextTossWinner =
+    input.tossWinnerTeamId !== undefined
+      ? input.tossWinnerTeamId
+      : match.tossWinnerTeamId;
+  const nextTossDecision =
+    input.tossDecision !== undefined
+      ? input.tossDecision
+      : match.tossDecision;
+
+  if (
+    (nextTossWinner !== null && nextTossDecision === null) ||
+    (nextTossWinner === null && nextTossDecision !== null)
+  ) {
+    throw new AppError(
+      400,
+      "tossWinnerTeamId and tossDecision must be provided together",
+    );
+  }
+
+  if (
+    input.tossWinnerTeamId !== undefined ||
+    input.tossDecision !== undefined ||
+    input.totalOvers !== undefined ||
+    input.playersPerSide !== undefined ||
+    input.maxOversPerBowler !== undefined
+  ) {
+    const startedInnings = await prisma.innings.findFirst({
+      where: {
+        matchId: id,
+        status: { not: "NOT_STARTED" },
+      },
+      select: { id: true },
+    });
+
+    if (startedInnings) {
+      throw new AppError(
+        409,
+        "Cannot change toss, totalOvers, playersPerSide, or maxOversPerBowler after an innings has started",
+      );
+    }
+  }
+
+  const nextTotalOvers =
+    input.totalOvers !== undefined ? input.totalOvers : match.totalOvers;
+  const nextPlayersPerSide =
+    input.playersPerSide !== undefined ? input.playersPerSide : match.playersPerSide;
+
+  let nextMaxOversPerBowler: number | undefined;
+  if (input.maxOversPerBowler !== undefined) {
+    if (nextTotalOvers === null) {
+      throw new AppError(
+        400,
+        "totalOvers is required when maxOversPerBowler is specified",
+      );
+    }
+    validateMaxOversPerBowler(
+      input.maxOversPerBowler,
+      nextTotalOvers,
+      nextPlayersPerSide,
+    );
+    nextMaxOversPerBowler = input.maxOversPerBowler;
+  } else if (
+    (input.totalOvers !== undefined || input.playersPerSide !== undefined) &&
+    nextTotalOvers !== null
+  ) {
+    nextMaxOversPerBowler = computeDefaultMaxOversPerBowler(
+      nextTotalOvers,
+      nextPlayersPerSide,
+    );
+  }
+
   const data: Prisma.MatchUncheckedUpdateInput = {};
 
   if (input.venue !== undefined) data.venue = input.venue;
@@ -228,12 +428,18 @@ export async function updateMatch(
     data.resultDescription = input.resultDescription;
   }
   if (input.tossWinnerTeamId !== undefined) {
-  data.tossWinnerTeamId = input.tossWinnerTeamId;
+    data.tossWinnerTeamId = input.tossWinnerTeamId;
   }
   if (input.tossDecision !== undefined) {
     data.tossDecision = input.tossDecision;
   }
   if (input.totalOvers !== undefined) data.totalOvers = input.totalOvers;
+  if (input.playersPerSide !== undefined) {
+    data.playersPerSide = input.playersPerSide;
+  }
+  if (nextMaxOversPerBowler !== undefined) {
+    data.maxOversPerBowler = nextMaxOversPerBowler;
+  }
 
   return prisma.match.update({
     where: { id },
