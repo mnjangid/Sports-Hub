@@ -94,44 +94,19 @@ function calculateCreditedRuns(input: {
   eventType: ScoreEventType;
   runsOffBat: number;
   extras: number;
-  completedRuns: number;
-  extraType: ExtraType | null;
-  dismissalType: DismissalType | null;
 }): number {
-  const {
-    eventType,
-    runsOffBat,
-    extras,
-    completedRuns,
-    extraType,
-    dismissalType,
-  } = input;
+  const { eventType, runsOffBat, extras } = input;
 
-  // Penalty-run events: all recorded penalty runs count.
+  // Penalty-run events
   if (eventType === "PENALTY_RUNS") {
     return extras;
   }
 
-  // No dismissal: all normal runs and extras count.
-  if (!dismissalType) {
-    return runsOffBat + extras;
-  }
-
-  // Wide and no-ball penalty: one run is awarded.
-  const penaltyRuns = extraType === "WIDE" || extraType === "NO_BALL" ? 1 : 0;
-
-  // Run out and obstructing the field.
-  if (dismissalType === "RUN_OUT" || dismissalType === "OBSTRUCTING_FIELD") {
-    return completedRuns + penaltyRuns;
-  }
-
-  // Other dismissals: only applicable penalty runs count.
-  return penaltyRuns;
+  // Delivery runs = batter runs + all extras.
+  return runsOffBat + extras;
 }
 
-function calculateNextBattingPair(
-  input: StrikeRotationInput,
-): BattingPair | null {
+function calculateNextBattingPair(input: StrikeRotationInput): BattingPair | null {
   const {
     strikerId,
     nonStrikerId,
@@ -139,70 +114,63 @@ function calculateNextBattingPair(
     isLegalDelivery,
     totalBallsBefore,
     dismissedPlayerId,
-    dismissalType,
-    battersCrossed,
     incomingBatterId,
     wicketsBefore,
   } = input;
 
-  let pair: BattingPair = {
-    strikerId,
-    nonStrikerId,
-  };
+  let nextStrikerId = strikerId;
+  let nextNonStrikerId = nonStrikerId;
 
-  // The 10th wicket ends the innings.
+  // All-out: no batting pair remains.
   if (dismissedPlayerId && wicketsBefore + 1 >= 10) {
     return null;
   }
 
-  // Handle a wicket.
+  // Handle wicket: incoming batter takes strike and surviving batter moves to non-striker.
   if (dismissedPlayerId) {
     if (!incomingBatterId) {
       throw new AppError(400, "Incoming batter is required.");
     }
 
-    // On a run out, crossing determines the batters' ends.
-    if (dismissalType === "RUN_OUT" && battersCrossed) {
-      pair = {
-        strikerId: nonStrikerId,
-        nonStrikerId: strikerId,
-      };
-    }
-
-    // Replace the dismissed batter at their current end.
-    if (pair.strikerId === dismissedPlayerId) {
-      pair.strikerId = incomingBatterId;
-    } else if (pair.nonStrikerId === dismissedPlayerId) {
-      pair.nonStrikerId = incomingBatterId;
+    if (dismissedPlayerId === strikerId) {
+      nextStrikerId = incomingBatterId;
+      nextNonStrikerId = nonStrikerId;
+    } else if (dismissedPlayerId === nonStrikerId) {
+      nextStrikerId = incomingBatterId;
+      nextNonStrikerId = strikerId;
+    } else {
+      throw new AppError(400, "Dismissed player is not part of the current batting pair.");
     }
   } else {
-    // Odd completed runs change ends.
+    // Odd completed runs: swap ends.
     if (completedRuns % 2 !== 0) {
-      pair = {
-        strikerId: pair.nonStrikerId,
-        nonStrikerId: pair.strikerId,
-      };
+      [nextStrikerId, nextNonStrikerId] = [
+        nextNonStrikerId,
+        nextStrikerId,
+      ];
     }
   }
 
-  // At the end of a six-ball over, the batters change ends.
-  const overEnded = isLegalDelivery && (totalBallsBefore + 1) % 6 === 0;
+  // End of over: swap ends.
+  const overEnded =
+    isLegalDelivery && (totalBallsBefore + 1) % 6 === 0;
 
   if (overEnded) {
-    pair = {
-      strikerId: pair.nonStrikerId,
-      nonStrikerId: pair.strikerId,
-    };
+    [nextStrikerId, nextNonStrikerId] = [
+      nextNonStrikerId,
+      nextStrikerId,
+    ];
   }
 
-  return pair;
+  return {
+    strikerId: nextStrikerId,
+    nonStrikerId: nextNonStrikerId,
+  };
 }
 
 export async function createScoreEvent(input: CreateScoreEventInput) {
   const {
     inningsId,
-    strikerId = null,
-    nonStrikerId = null,
     bowlerId = null,
     runsOffBat,
     extras,
@@ -280,7 +248,11 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
       );
     }
 
-    if (strikerId !== null || nonStrikerId !== null || bowlerId !== null) {
+    if (
+      (input.strikerId ?? null) !== null ||
+      (input.nonStrikerId ?? null) !== null ||
+      bowlerId !== null
+    ) {
       throw new AppError(
         400,
         "Penalty run events must not contain striker, non-striker or bowler.",
@@ -295,22 +267,16 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
   // 3. Validate normal delivery
 
   if (eventType === "DELIVERY") {
-    if (!strikerId || !nonStrikerId || !bowlerId) {
+    if (!bowlerId) {
       throw new AppError(
         400,
-        "Striker, non-striker and bowler are required for a delivery.",
+        "Bowler is required for a delivery.",
       );
     }
 
-    requireValidUuid(strikerId, "strikerId");
-    requireValidUuid(nonStrikerId, "nonStrikerId");
     requireValidUuid(bowlerId, "bowlerId");
     if (dismissedPlayerId) requireValidUuid(dismissedPlayerId, "dismissedPlayerId");
     if (incomingBatterId) requireValidUuid(incomingBatterId, "incomingBatterId");
-
-    if (strikerId === nonStrikerId) {
-      throw new AppError(400, "Striker and non-striker must be different players.");
-    }
 
     if (extraType === "PENALTY") {
       throw new AppError(400, "PENALTY extras must use the PENALTY_RUNS event type.");
@@ -341,6 +307,16 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
 
     if (extraType === "NO_BALL" && extras < 1) {
       throw new AppError(400, "A no-ball must include at least 1 extra run.");
+    }
+
+    if (
+      (extraType === "WIDE" || extraType === "NO_BALL") &&
+      completedRuns > runsOffBat + extras - 1
+    ) {
+      throw new AppError(
+        400,
+        "Completed runs cannot exceed runs available after the wide or no-ball penalty.",
+      );
     }
 
     //  Validate dismissal according to cricket laws.
@@ -385,14 +361,24 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
         );
       }
 
-      // Only run out and obstructing the field can dismiss
-      // the non-striker through this delivery flow.
+      const penaltyRuns =
+        extraType === "WIDE" || extraType === "NO_BALL" ? 1 : 0;
+
       if (
-        dismissedPlayerId !== strikerId &&
-        dismissalType !== "RUN_OUT" &&
-        dismissalType !== "OBSTRUCTING_FIELD"
+        dismissalType === "RUN_OUT" ||
+        dismissalType === "OBSTRUCTING_FIELD"
       ) {
-        throw new AppError(400, "This dismissal type can only dismiss the striker.");
+        if (runsOffBat + extras !== completedRuns + penaltyRuns) {
+          throw new AppError(
+            400,
+            "Runs for run-out or obstructing-the-field must match completed runs plus any wide or no-ball penalty.",
+          );
+        }
+      } else if (runsOffBat + extras !== penaltyRuns || completedRuns !== 0) {
+        throw new AppError(
+          400,
+          "Only the 1-run wide or no-ball penalty is allowed on this dismissal.",
+        );
       }
     }
   }
@@ -407,9 +393,6 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
     eventType,
     runsOffBat,
     extras,
-    completedRuns,
-    extraType,
-    dismissalType,
   });
 
   // 4. Database transaction
@@ -454,36 +437,84 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
 
         // 5. Validate player memberships only for deliveries.
 
+        const strikerId = innings.currentStrikerId;
+        const nonStrikerId = innings.currentNonStrikerId;
+
         if (eventType === "DELIVERY") {
+          if (!strikerId || !nonStrikerId) {
+            throw new AppError(
+              409,
+              "Opening batting pair has not been set for this innings.",
+            );
+          }
+
+          if (strikerId === nonStrikerId) {
+            throw new AppError(409, "Invalid current batting pair.");
+          }
+
+          if (
+            dismissedPlayerId &&
+            dismissedPlayerId !== strikerId &&
+            dismissedPlayerId !== nonStrikerId
+          ) {
+            throw new AppError(
+              400,
+              "Dismissed player must be the striker or non-striker.",
+            );
+          }
+
+          // Only run out and obstructing the field can dismiss
+          // the non-striker through this delivery flow.
+          if (
+            dismissalType &&
+            dismissedPlayerId !== strikerId &&
+            dismissalType !== "RUN_OUT" &&
+            dismissalType !== "OBSTRUCTING_FIELD"
+          ) {
+            throw new AppError(
+              400,
+              "This dismissal type can only dismiss the striker.",
+            );
+          }
+
+          const playerIdsToCheck = [strikerId, nonStrikerId, bowlerId!];
+          if (incomingBatterId) {
+            playerIdsToCheck.push(incomingBatterId);
+          }
+
           const memberships = await tx.teamMembership.findMany({
             where: {
-              tournamentId: match.tournamentId,
+              userId: { in: playerIdsToCheck },
+              teamId: { in: [battingTeamId, bowlingTeamId] },
+              tournamentSportId: match.tournamentSportId,
               status: "ACTIVE",
-              userId: {
-                in: [
-                  strikerId!,
-                  nonStrikerId!,
-                  bowlerId!,
-                  ...(incomingBatterId ? [incomingBatterId] : []),
-                ],
-              },
-              teamId: {
-                in: [battingTeamId, bowlingTeamId],
-              },
+            },
+            select: {
+              userId: true,
+              teamId: true,
             },
           });
 
+          const isActiveMember = (userId: string, teamId: string) =>
+            memberships.some(
+              (membership) =>
+                membership.userId === userId && membership.teamId === teamId,
+            );
+
+          if (
+            !isActiveMember(strikerId, battingTeamId) ||
+            !isActiveMember(nonStrikerId, battingTeamId) ||
+            !isActiveMember(bowlerId!, bowlingTeamId)
+          ) {
+            throw new AppError(
+              400,
+              "One or more players are not active members of the correct team.",
+            );
+          }
+
           if (dismissedPlayerId && incomingBatterId) {
             // Validate incoming batter belongs to batting team.
-            if (
-              incomingBatterId &&
-              !memberships.some(
-                (membership) =>
-                  membership.userId === incomingBatterId &&
-                  membership.teamId === innings.battingTeamId &&
-                  membership.status === "ACTIVE",
-              )
-            ) {
+            if (!isActiveMember(incomingBatterId, battingTeamId)) {
               throw new AppError(
                 400,
                 "Incoming batter must be an active member of the batting team.",
@@ -491,18 +522,13 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
             }
 
             // Incoming batter must be different from current batters.
-            if (
-              incomingBatterId &&
-              [strikerId, nonStrikerId].includes(incomingBatterId)
-            ) {
+            if ([strikerId, nonStrikerId].includes(incomingBatterId)) {
               throw new AppError(
                 400,
                 "Incoming batter must be different from the current batters.",
               );
             }
-          }
 
-          if (dismissedPlayerId && incomingBatterId) {
             const previousDismissal = await tx.scoreEvent.findFirst({
               where: {
                 inningsId,
@@ -516,34 +542,6 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
                 "This player has already been dismissed in this innings.",
               );
             }
-          }
-
-          const isActiveMember = (userId: string, teamId: string) =>
-            memberships.some(
-              (membership) =>
-                membership.userId === userId && membership.teamId === teamId,
-            );
-
-          if (
-            !isActiveMember(strikerId!, battingTeamId) ||
-            !isActiveMember(nonStrikerId!, battingTeamId) ||
-            !isActiveMember(bowlerId!, bowlingTeamId)
-          ) {
-            throw new AppError(
-              400,
-              "One or more players are not active members of the correct team.",
-            );
-          }
-
-          if (
-            dismissedPlayerId &&
-            dismissedPlayerId !== strikerId &&
-            dismissedPlayerId !== nonStrikerId
-          ) {
-            throw new AppError(
-              400,
-              "Dismissed player must be the striker or non-striker.",
-            );
           }
         }
 
@@ -563,8 +561,8 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
             inningsId,
             sequenceNumber,
 
-            strikerId,
-            nonStrikerId,
+            strikerId: eventType === "DELIVERY" ? strikerId : null,
+            nonStrikerId: eventType === "DELIVERY" ? nonStrikerId : null,
             bowlerId,
 
             runsOffBat,
@@ -612,6 +610,12 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
             totalBalls: {
               increment: isLegalDelivery ? 1 : 0,
             },
+            ...(eventType === "DELIVERY"
+              ? {
+                  currentStrikerId: nextBattingPair?.strikerId ?? null,
+                  currentNonStrikerId: nextBattingPair?.nonStrikerId ?? null,
+                }
+              : {}),
             status:
               dismissedPlayerId && innings.wickets + 1 >= 10
                 ? "COMPLETED"
@@ -630,337 +634,6 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
     ),
   );
 }
-
-
-
-
-// export async function updateScoreEvent(
-//   scoreEventId: string,
-//   editedBy: string,
-//   input: UpdateScoreEventInput,
-// ) {
-//   if (!input.reason.trim()) {
-//     throw new Error("Correction reason is required.");
-//   }
-
-//   if (input.reason.trim().length > 500) {
-//     throw new Error("Correction reason cannot exceed 500 characters.");
-//   }
-
-//   return prisma.$transaction(
-//     async (tx) => {
-//       const existingEvent = await tx.scoreEvent.findUnique({
-//         where: { id: scoreEventId },
-//       });
-
-//       if (!existingEvent) {
-//         throw new Error("Score event not found.");
-//       }
-
-//       // More validation and correction logic will be added here.
-
-//       const innings = await tx.innings.findUnique({
-//         where: { id: existingEvent.inningsId },
-//         include: { match: true },
-//       });
-
-//       if (!innings) {
-//         throw new Error("Innings not found.");
-//       }
-
-//       if (innings.status === "COMPLETED") {
-//         throw new Error("Cannot correct a completed innings.");
-//       }
-
-//       if (innings.match.status !== "LIVE") {
-//         throw new Error("Cannot correct scores when the match is not live.");
-//       }
-//       const previousValues = {
-//         runsOffBat: existingEvent.runsOffBat,
-//         extras: existingEvent.extras,
-//         completedRuns: existingEvent.completedRuns,
-//         battersCrossed: existingEvent.battersCrossed,
-//         extraType: existingEvent.extraType,
-//         eventType: existingEvent.eventType,
-//         isLegalDelivery: existingEvent.isLegalDelivery,
-//         dismissedPlayerId: existingEvent.dismissedPlayerId,
-//         dismissalType: existingEvent.dismissalType,
-//       };
-
-//       const updatedValues = {
-//         runsOffBat: input.runsOffBat ?? existingEvent.runsOffBat,
-//         extras: input.extras ?? existingEvent.extras,
-//         completedRuns: input.completedRuns ?? existingEvent.completedRuns,
-//         battersCrossed: input.battersCrossed ?? existingEvent.battersCrossed,
-//         extraType:
-//           input.extraType !== undefined
-//             ? input.extraType
-//             : existingEvent.extraType,
-//         eventType: input.eventType ?? existingEvent.eventType,
-//         dismissedPlayerId:
-//           input.dismissedPlayerId !== undefined
-//             ? input.dismissedPlayerId
-//             : existingEvent.dismissedPlayerId,
-//         dismissalType:
-//           input.dismissalType !== undefined
-//             ? input.dismissalType
-//             : existingEvent.dismissalType,
-//       };
-
-//       if (
-//         !Number.isInteger(updatedValues.runsOffBat) ||
-//         updatedValues.runsOffBat < 0
-//       ) {
-//         throw new Error("Runs off bat must be a non-negative integer.");
-//       }
-
-//       if (!Number.isInteger(updatedValues.extras) || updatedValues.extras < 0) {
-//         throw new Error("Extras must be a non-negative integer.");
-//       }
-
-//       if (
-//         !Number.isInteger(updatedValues.completedRuns) ||
-//         updatedValues.completedRuns < 0
-//       ) {
-//         throw new Error("Completed runs must be a non-negative integer.");
-//       }
-
-//       if (
-//         updatedValues.completedRuns >
-//         updatedValues.runsOffBat + updatedValues.extras
-//       ) {
-//         throw new Error("Completed runs cannot exceed total runs.");
-//       }
-
-//       if (typeof updatedValues.battersCrossed !== "boolean") {
-//         throw new Error("Invalid batters crossed value.");
-//       }
-//       if (updatedValues.eventType !== existingEvent.eventType) {
-//         throw new Error(
-//           "Changing the score event type is not supported during correction.",
-//         );
-//       }
-
-//       if (updatedValues.eventType === "PENALTY_RUNS") {
-//         if (
-//           updatedValues.extraType !== "PENALTY" ||
-//           updatedValues.extras <= 0 ||
-//           updatedValues.runsOffBat !== 0 ||
-//           updatedValues.completedRuns !== 0 ||
-//           updatedValues.dismissedPlayerId !== null ||
-//           updatedValues.dismissalType !== null
-//         ) {
-//           throw new Error("Invalid penalty runs correction.");
-//         }
-//       } else {
-//         if (updatedValues.extraType === "PENALTY") {
-//           throw new Error(
-//             "Penalty extras are only allowed for penalty-run events.",
-//           );
-//         }
-
-//         if (
-//           (updatedValues.extraType === "WIDE" ||
-//             updatedValues.extraType === "NO_BALL") &&
-//           updatedValues.extras < 1
-//         ) {
-//           throw new Error(
-//             "Wide and no-ball deliveries must have at least one extra run.",
-//           );
-//         }
-
-//         if (
-//           (updatedValues.extraType === "WIDE" ||
-//             updatedValues.extraType === "BYE" ||
-//             updatedValues.extraType === "LEG_BYE") &&
-//           updatedValues.runsOffBat !== 0
-//         ) {
-//           throw new Error("Runs off bat must be zero for this extra type.");
-//         }
-
-//         if (updatedValues.extraType === null && updatedValues.extras !== 0) {
-//           throw new Error("Extras type is required when extras are recorded.");
-//         }
-//       }
-//       if (
-//         (updatedValues.dismissedPlayerId === null) !==
-//         (updatedValues.dismissalType === null)
-//       ) {
-//         throw new Error(
-//           "Dismissed player and dismissal type must be provided together.",
-//         );
-//       }
-
-//       if (
-//         updatedValues.dismissalType &&
-//         updatedValues.eventType !== "DELIVERY"
-//       ) {
-//         throw new Error("Penalty runs cannot record a dismissal.");
-//       }
-
-//       if (
-//         updatedValues.dismissalType &&
-//         ![
-//           "BOWLED",
-//           "CAUGHT",
-//           "LBW",
-//           "RUN_OUT",
-//           "STUMPED",
-//           "HIT_WICKET",
-//           "HIT_BALL_TWICE",
-//           "OBSTRUCTING_FIELD",
-//         ].includes(updatedValues.dismissalType)
-//       ) {
-//         throw new Error("Invalid dismissal type.");
-//       }
-//       if (updatedValues.dismissalType) {
-//         const extraType = updatedValues.extraType;
-
-//         const allowedDismissals: DismissalType[] =
-//           extraType === "WIDE"
-//             ? ["RUN_OUT", "STUMPED", "HIT_WICKET", "OBSTRUCTING_FIELD"]
-//             : extraType === "NO_BALL"
-//               ? ["RUN_OUT", "HIT_BALL_TWICE", "OBSTRUCTING_FIELD"]
-//               : [
-//                   "BOWLED",
-//                   "CAUGHT",
-//                   "LBW",
-//                   "RUN_OUT",
-//                   "STUMPED",
-//                   "HIT_WICKET",
-//                   "HIT_BALL_TWICE",
-//                   "OBSTRUCTING_FIELD",
-//                 ];
-
-//         if (!allowedDismissals.includes(updatedValues.dismissalType)) {
-//           throw new Error(
-//             "This dismissal type is not allowed for the selected delivery.",
-//           );
-//         }
-
-//         if (
-//           updatedValues.dismissalType !== "RUN_OUT" &&
-//           updatedValues.dismissalType !== "OBSTRUCTING_FIELD" &&
-//           updatedValues.dismissedPlayerId !== existingEvent.strikerId
-//         ) {
-//           throw new Error(
-//             "Only run out or obstructing the field can dismiss the non-striker.",
-//           );
-//         }
-
-//         if (
-//           updatedValues.dismissalType === "RUN_OUT" ||
-//           updatedValues.dismissalType === "OBSTRUCTING_FIELD"
-//         ) {
-//           if (
-//             updatedValues.dismissedPlayerId !== existingEvent.strikerId &&
-//             updatedValues.dismissedPlayerId !== existingEvent.nonStrikerId
-//           ) {
-//             throw new Error(
-//               "Dismissed player must be one of the two active batters.",
-//             );
-//           }
-//         }
-//       }
-
-//       const updatedIsLegalDelivery =
-//         updatedValues.eventType === "DELIVERY" &&
-//         updatedValues.extraType !== "WIDE" &&
-//         updatedValues.extraType !== "NO_BALL";
-
-//       const creditedRuns = calculateCreditedRuns({
-//         eventType: updatedValues.eventType,
-//         runsOffBat: updatedValues.runsOffBat,
-//         extras: updatedValues.extras,
-//         completedRuns: updatedValues.completedRuns,
-//         extraType: updatedValues.extraType,
-//         dismissalType: updatedValues.dismissalType,
-//       });
-//       const scoreEvent = await tx.scoreEvent.update({
-//         where: { id: scoreEventId },
-//         data: {
-//           runsOffBat: updatedValues.runsOffBat,
-//           extras: updatedValues.extras,
-//           completedRuns: updatedValues.completedRuns,
-//           battersCrossed: updatedValues.battersCrossed,
-//           extraType: updatedValues.extraType,
-//           eventType: updatedValues.eventType,
-//           isLegalDelivery: updatedIsLegalDelivery,
-//           dismissedPlayerId: updatedValues.dismissedPlayerId,
-//           dismissalType: updatedValues.dismissalType,
-//         },
-//       });
-
-//       const newValues = {
-//         runsOffBat: scoreEvent.runsOffBat,
-//         extras: scoreEvent.extras,
-//         completedRuns: scoreEvent.completedRuns,
-//         battersCrossed: scoreEvent.battersCrossed,
-//         extraType: scoreEvent.extraType,
-//         eventType: scoreEvent.eventType,
-//         isLegalDelivery: scoreEvent.isLegalDelivery,
-//         dismissedPlayerId: scoreEvent.dismissedPlayerId,
-//         dismissalType: scoreEvent.dismissalType,
-//       };
-
-//       await tx.scoreEventRevision.create({
-//         data: {
-//           scoreEventId,
-//           editedBy,
-//           previousValues,
-//           newValues,
-//           reason: input.reason.trim(),
-//         },
-//       });
-//       const allScoreEvents = await tx.scoreEvent.findMany({
-//         where: { inningsId: existingEvent.inningsId },
-//       });
-
-//       const totalRuns = allScoreEvents.reduce((total, event) => {
-//         return (
-//           total +
-//           calculateCreditedRuns({
-//             eventType: event.eventType,
-//             runsOffBat: event.runsOffBat,
-//             extras: event.extras,
-//             completedRuns: event.completedRuns,
-//             extraType: event.extraType,
-//             dismissalType: event.dismissalType,
-//           })
-//         );
-//       }, 0);
-
-//       const totalWickets = allScoreEvents.filter(
-//         (event) => event.dismissedPlayerId !== null,
-//       ).length;
-
-//       const totalBalls = allScoreEvents.filter(
-//         (event) => event.isLegalDelivery,
-//       ).length;
-
-//       const inningsStatus = totalWickets >= 10 ? "COMPLETED" : "IN_PROGRESS";
-
-//       const updatedInnings = await tx.innings.update({
-//         where: { id: existingEvent.inningsId },
-//         data: {
-//           totalRuns,
-//           wickets: totalWickets,
-//           totalBalls,
-//           status: inningsStatus,
-//         },
-//       });
-//       return {
-//         scoreEvent,
-//         innings: updatedInnings,
-//         revision: newValues,
-//       };
-//     },
-//     {
-//       isolationLevel: "Serializable",
-//     },
-//   );
-// }
-
 
 
 export async function updateScoreEvent(
@@ -1124,9 +797,6 @@ export async function updateScoreEvent(
               eventType: event.eventType,
               runsOffBat: event.runsOffBat,
               extras: event.extras,
-              completedRuns: event.completedRuns,
-              extraType: event.extraType,
-              dismissalType: event.dismissalType,
             }),
           0,
         );

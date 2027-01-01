@@ -152,6 +152,7 @@ model User {
   status          UserStatus @default(ACTIVE)
   createdAt       DateTime   @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime   @updatedAt @db.Timestamptz(3)
+  
 
   university University? @relation(fields: [universityId], references: [id], onDelete: Restrict)
 
@@ -168,6 +169,9 @@ model User {
   nonStrikerEvents ScoreEvent[] @relation("NonStriker")
   bowlingEvents    ScoreEvent[] @relation("Bowler")
   dismissals       ScoreEvent[] @relation("DismissedPlayer")
+
+  currentStrikerInnings    Innings[] @relation("CurrentStriker")
+  currentNonStrikerInnings Innings[] @relation("CurrentNonStriker")
 
   scoreRevisions ScoreEventRevision[] @relation("RevisionEditor")
 
@@ -385,9 +389,15 @@ model Innings {
   createdAt     DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt     DateTime     @updatedAt @db.Timestamptz(3)
 
+
+  currentStrikerId    String? @db.Uuid
+  currentNonStrikerId String? @db.Uuid
+
   match       Match @relation(fields: [matchId], references: [id], onDelete: Restrict)
   battingTeam Team  @relation("BattingTeam", fields: [battingTeamId], references: [id], onDelete: Restrict)
   bowlingTeam Team  @relation("BowlingTeam", fields: [bowlingTeamId], references: [id], onDelete: Restrict)
+  currentStriker User? @relation("CurrentStriker", fields: [currentStrikerId], references: [id], onDelete: Restrict)
+  currentNonStriker User? @relation("CurrentNonStriker", fields: [currentNonStrikerId], references: [id], onDelete: Restrict)
 
   scoreEvents ScoreEvent[]
 

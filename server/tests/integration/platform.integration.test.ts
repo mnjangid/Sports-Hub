@@ -1377,6 +1377,14 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
     body: { status: "IN_PROGRESS" },
   });
 
+  await prisma.innings.update({
+    where: { id: cricketInningsId },
+    data: {
+      currentStrikerId: player1Id,
+      currentNonStrikerId: player2Id,
+    },
+  });
+
   const scoreRes = await request("POST", "/api/score-events", {
     token: adminToken,
     body: {
@@ -1390,4 +1398,31 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
     },
   });
   assert.equal(scoreRes.status, 201);
+
+  // Failed transaction inside createScoreEvent leaves no ScoreEvent or Innings change
+  const failedScoreRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: cricketInningsId,
+      bowlerId: player1Id, // batting team player cannot bowl
+      runsOffBat: 1,
+      extras: 0,
+      completedRuns: 1,
+    },
+  });
+  assert.equal(failedScoreRes.status, 400);
+
+  const eventsAfterFailure = await prisma.scoreEvent.findMany({
+    where: { inningsId: cricketInningsId },
+  });
+  assert.equal(eventsAfterFailure.length, 1);
+
+  const inningsAfterFailure = await prisma.innings.findUnique({
+    where: { id: cricketInningsId },
+  });
+  assert.equal(inningsAfterFailure?.totalRuns, 4);
+  assert.equal(inningsAfterFailure?.totalBalls, 1);
+  assert.equal(inningsAfterFailure?.wickets, 0);
+  assert.equal(inningsAfterFailure?.currentStrikerId, player1Id);
+  assert.equal(inningsAfterFailure?.currentNonStrikerId, player2Id);
 });
