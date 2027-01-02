@@ -20,6 +20,8 @@ router.post(
 
 router.get("/", inningsController.listInnings);
 
+router.get("/:id/scoring-state", inningsController.getInningsScoringState);
+
 router.get("/:id", inningsController.getInnings);
 
 router.patch(

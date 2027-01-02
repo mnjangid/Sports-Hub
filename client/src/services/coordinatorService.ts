@@ -1,5 +1,10 @@
 import axios from "axios";
 import { api } from "../lib/api";
+import type {
+  InningsScoringState,
+  MatchPlayingXI,
+  PlayingXIPlayer,
+} from "../types/dashboard";
 
 interface ApiResponse<T> {
   success: boolean;
@@ -123,6 +128,101 @@ export async function updateInningsStatus(inningsId: string, status: string) {
 
 export async function createScoreEvent(input: Record<string, unknown>) {
   const { data } = await api.post("/score-events", input);
+  return data.data;
+}
+
+export async function fetchInningsScoringState(
+  inningsId: string,
+  universityId: string,
+): Promise<InningsScoringState> {
+  const { data } = await api.get<ApiResponse<InningsScoringState>>(
+    `/innings/${inningsId}/scoring-state`,
+    { params: { universityId } },
+  );
+  return data.data;
+}
+
+export async function fetchMatchPlayingXI(
+  matchId: string,
+  universityId: string,
+): Promise<MatchPlayingXI> {
+  const { data } = await api.get<ApiResponse<MatchPlayingXI>>(
+    `/matches/${matchId}/playing-xi`,
+    { params: { universityId } },
+  );
+  return data.data;
+}
+
+export async function setMatchPlayingXI(
+  matchId: string,
+  input: { teamId: string; playerIds: string[] },
+): Promise<{ matchId: string; teamId: string; players: PlayingXIPlayer[] }> {
+  const { data } = await api.patch<
+    ApiResponse<{ matchId: string; teamId: string; players: PlayingXIPlayer[] }>
+  >(`/matches/${matchId}/playing-xi`, input);
+  return data.data;
+}
+
+export async function updateBattingPair(
+  inningsId: string,
+  input: {
+    strikerId: string;
+    nonStrikerId: string;
+    expectedStrikerId: string | null;
+    expectedNonStrikerId: string | null;
+  },
+) {
+  const { data } = await api.patch(`/innings/${inningsId}/batting-pair`, input);
+  return data.data;
+}
+
+export async function updateBowler(
+  inningsId: string,
+  input: {
+    bowlerId: string;
+    expectedBowlerId: string | null;
+  },
+) {
+  const { data } = await api.patch(`/innings/${inningsId}/bowler`, input);
+  return data.data;
+}
+
+export async function retireHurtBatter(
+  inningsId: string,
+  input: {
+    retiredBatterId: string;
+    replacementBatterId: string;
+    expectedStrikerId: string | null;
+    expectedNonStrikerId: string | null;
+  },
+) {
+  const { data } = await api.patch(`/innings/${inningsId}/retired-hurt`, input);
+  return data.data;
+}
+
+export async function updateInningsLimits(
+  inningsId: string,
+  input: {
+    oversLimit?: number;
+    maxOversPerBowler?: number;
+    revisedTarget?: number;
+    expectedOversLimit: number | null;
+    expectedMaxOversPerBowler: number | null;
+    expectedRevisedTarget: number | null;
+  },
+) {
+  const { data } = await api.patch(`/innings/${inningsId}/limits`, input);
+  return data.data;
+}
+
+export async function undoLastScoreEvent(
+  inningsId: string,
+  input: {
+    expectedLastEventId: string;
+    reason?: string;
+  },
+) {
+  const { data } = await api.post(`/innings/${inningsId}/undo`, input);
   return data.data;
 }
 

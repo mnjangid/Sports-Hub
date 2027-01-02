@@ -388,30 +388,14 @@ export async function validatePlayersInMatchLineupIfConfigured(
   }
 }
 
-export async function validateBowlerEligibilityForInnings(
-  tx: Prisma.TransactionClient,
-  params: {
-    inningsId: string;
-    bowlerId: string;
-    totalBalls: number;
-    maxOversPerBowler: number | null;
-  },
-) {
-  const { inningsId, bowlerId, totalBalls, maxOversPerBowler } = params;
+export interface OverHistorySummary {
+  oversBowledByBowler: Map<string, Set<number>>;
+  bowlersInOver: Map<number, Set<string>>;
+}
 
-  const deliveries = await tx.scoreEvent.findMany({
-    where: {
-      inningsId,
-      eventType: "DELIVERY",
-      isUndone: false,
-    },
-    orderBy: { sequenceNumber: "asc" },
-    select: {
-      bowlerId: true,
-      isLegalDelivery: true,
-    },
-  });
-
+export function summarizeInningsOverHistory(
+  deliveries: Array<{ bowlerId: string | null; isLegalDelivery: boolean }>,
+): OverHistorySummary {
   const oversBowledByBowler = new Map<string, Set<number>>();
   const bowlersInOver = new Map<number, Set<string>>();
   let legalBallsBefore = 0;
@@ -438,6 +422,36 @@ export async function validateBowlerEligibilityForInnings(
       legalBallsBefore += 1;
     }
   }
+
+  return { oversBowledByBowler, bowlersInOver };
+}
+
+export async function validateBowlerEligibilityForInnings(
+  tx: Prisma.TransactionClient,
+  params: {
+    inningsId: string;
+    bowlerId: string;
+    totalBalls: number;
+    maxOversPerBowler: number | null;
+  },
+) {
+  const { inningsId, bowlerId, totalBalls, maxOversPerBowler } = params;
+
+  const deliveries = await tx.scoreEvent.findMany({
+    where: {
+      inningsId,
+      eventType: "DELIVERY",
+      isUndone: false,
+    },
+    orderBy: { sequenceNumber: "asc" },
+    select: {
+      bowlerId: true,
+      isLegalDelivery: true,
+    },
+  });
+
+  const { oversBowledByBowler, bowlersInOver } =
+    summarizeInningsOverHistory(deliveries);
 
   const currentOverIndex = Math.floor(totalBalls / 6);
   const previousOverIndex = currentOverIndex - 1;

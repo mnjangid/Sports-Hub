@@ -299,6 +299,26 @@ export async function getInnings(
   }
 }
 
+export async function getInningsScoringState(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const id = requireValidUuid(req.params.id, "id");
+    const universityId = requireValidUuid(
+      req.query.universityId,
+      "universityId",
+    );
+
+    const state = await inningsService.getInningsScoringState(id, universityId);
+
+    res.status(200).json({ success: true, data: state });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function updateInnings(
   req: Request,
   res: Response,
