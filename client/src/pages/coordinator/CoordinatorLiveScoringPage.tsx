@@ -5,6 +5,7 @@ import { useAppSelector } from "../../store/hooks";
 import { fetchMatches } from "../../services/dashboardService";
 import {
   createInnings,
+  createScoreEvent,
   fetchInningsScoringState,
   fetchMatchPlayingXI,
   fetchMyAssignments,
@@ -18,7 +19,36 @@ import {
 } from "../../services/coordinatorService";
 import { useMatchSocket } from "../../hooks/useMatchSocket";
 import PremiumSelect from "../../components/UI/PremiumSelect";
-import type { PlayingXIPlayer } from "../../types/dashboard";
+import type { PlayingXIPlayer, ScoringEventItem } from "../../types/dashboard";
+
+type DeliveryExtraMode = "NORMAL" | "WIDE" | "NO_BALL" | "BYE" | "LEG_BYE";
+type ActivePadPanel = "WIDE" | "NO_BALL" | "BYE" | "LEG_BYE" | "PENALTY" | "WICKET" | null;
+type DismissalType =
+  | "BOWLED"
+  | "CAUGHT"
+  | "LBW"
+  | "RUN_OUT"
+  | "STUMPED"
+  | "HIT_WICKET"
+  | "HIT_BALL_TWICE"
+  | "OBSTRUCTING_FIELD";
+
+const DISMISSALS_BY_DELIVERY: Record<DeliveryExtraMode, DismissalType[]> = {
+  NORMAL: [
+    "BOWLED",
+    "CAUGHT",
+    "LBW",
+    "RUN_OUT",
+    "STUMPED",
+    "HIT_WICKET",
+    "HIT_BALL_TWICE",
+    "OBSTRUCTING_FIELD",
+  ],
+  WIDE: ["RUN_OUT", "STUMPED", "HIT_WICKET", "OBSTRUCTING_FIELD"],
+  NO_BALL: ["RUN_OUT", "HIT_BALL_TWICE", "OBSTRUCTING_FIELD"],
+  BYE: ["RUN_OUT", "OBSTRUCTING_FIELD"],
+  LEG_BYE: ["RUN_OUT", "OBSTRUCTING_FIELD"],
+};
 
 function overs(balls: number) {
   return `${Math.floor(balls / 6)}.${balls % 6}`;
@@ -29,6 +59,40 @@ function defaultMaxOversPerBowler(totalOvers: number, playersPerSide: number) {
   return String(
     Math.max(Math.ceil(totalOvers / 5), Math.ceil(totalOvers / playersPerSide)),
   );
+}
+
+function formatOverEventChip(ev: ScoringEventItem): {
+  label: string;
+  tone: "wicket" | "boundary" | "extra" | "normal";
+} {
+  if (ev.eventType === "PENALTY_RUNS") {
+    return { label: `P+${ev.extras}`, tone: "extra" };
+  }
+  if (ev.eventType === "RETIRED_HURT") {
+    return { label: "RH", tone: "extra" };
+  }
+  if (ev.dismissedPlayerId) {
+    const total = ev.runsOffBat + ev.extras;
+    return { label: total > 0 ? `W+${total}` : "W", tone: "wicket" };
+  }
+  if (ev.extraType === "WIDE") {
+    const add = ev.extras - 1;
+    return { label: add > 0 ? `Wd+${add}` : "Wd", tone: "extra" };
+  }
+  if (ev.extraType === "NO_BALL") {
+    const add = ev.runsOffBat + ev.extras - 1;
+    return { label: add > 0 ? `Nb+${add}` : "Nb", tone: "extra" };
+  }
+  if (ev.extraType === "BYE") {
+    return { label: `B${ev.extras}`, tone: "extra" };
+  }
+  if (ev.extraType === "LEG_BYE") {
+    return { label: `Lb${ev.extras}`, tone: "extra" };
+  }
+  return {
+    label: String(ev.runsOffBat),
+    tone: ev.runsOffBat === 4 || ev.runsOffBat === 6 ? "boundary" : "normal",
+  };
 }
 
 export default function CoordinatorLiveScoringPage() {
@@ -50,6 +114,23 @@ export default function CoordinatorLiveScoringPage() {
   const [strikerId, setStrikerId] = useState("");
   const [nonStrikerId, setNonStrikerId] = useState("");
   const [bowlerId, setBowlerId] = useState("");
+
+  // Stage 5C ball pad & wicket sheet state
+  const [activePanel, setActivePanel] = useState<ActivePadPanel>(null);
+  const [extraRuns, setExtraRuns] = useState(0);
+  const [noBallBatRuns, setNoBallBatRuns] = useState(0);
+  const [noBallExtraRuns, setNoBallExtraRuns] = useState(0);
+  const [penaltyRuns, setPenaltyRuns] = useState(5);
+
+  const [wicketDelivery, setWicketDelivery] =
+    useState<DeliveryExtraMode>("NORMAL");
+  const [dismissalType, setDismissalType] = useState<DismissalType>("BOWLED");
+  const [dismissedPlayerId, setDismissedPlayerId] = useState("");
+  const [incomingBatterId, setIncomingBatterId] = useState("");
+  const [fielderId, setFielderId] = useState("");
+  const [assistFielderId, setAssistFielderId] = useState("");
+  const [wicketCompletedRuns, setWicketCompletedRuns] = useState(0);
+  const [wicketNoBallBatRuns, setWicketNoBallBatRuns] = useState(0);
 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -107,6 +188,15 @@ export default function CoordinatorLiveScoringPage() {
     ),
   });
 
+  const currentBowlingSquadQuery = useQuery({
+    queryKey: ["squad", scoringStateQuery.data?.innings.bowlingTeamId],
+    queryFn: () =>
+      fetchSquad(universityId, scoringStateQuery.data!.innings.bowlingTeamId),
+    enabled: Boolean(
+      universityId && scoringStateQuery.data?.innings.bowlingTeamId,
+    ),
+  });
+
   const refreshAll = () => {
     void queryClient.invalidateQueries({ queryKey: ["matches", universityId] });
     if (matchId) {
@@ -123,13 +213,10 @@ export default function CoordinatorLiveScoringPage() {
 
   useMatchSocket(matchId ? [matchId] : [], refreshAll);
 
-  // Sync setup inputs from server match data when match changes or updates
   useEffect(() => {
     if (!match) return;
     setTossWinnerId(match.tossWinnerTeamId ?? "");
-    setDecision(
-      match.tossDecision === "BOWL" ? "BOWL" : "BAT",
-    );
+    setDecision(match.tossDecision === "BOWL" ? "BOWL" : "BAT");
     setTotalOvers(match.totalOvers ? String(match.totalOvers) : "20");
     setPlayersPerSide(String(match.playersPerSide ?? 11));
     setMaxOversPerBowler(
@@ -144,7 +231,6 @@ export default function CoordinatorLiveScoringPage() {
     match?.maxOversPerBowler,
   ]);
 
-  // Sync playing XI selections from server data
   useEffect(() => {
     const xi = playingXIQuery.data;
     if (!xi) return;
@@ -152,11 +238,11 @@ export default function CoordinatorLiveScoringPage() {
     setTeamBXiIds(xi.teamB.players.map((p) => p.id));
   }, [playingXIQuery.data]);
 
-  // Clear local pair/bowler picks when innings changes
   useEffect(() => {
     setStrikerId("");
     setNonStrikerId("");
     setBowlerId("");
+    setActivePanel(null);
     setError(null);
     setNotice(null);
   }, [matchId, current?.id]);
@@ -172,6 +258,7 @@ export default function CoordinatorLiveScoringPage() {
   };
 
   const setupMutation = useMutation({
+    retry: false,
     mutationFn: async () => {
       if (!match) throw new Error("Select a match first.");
       const oversNum = Number(totalOvers);
@@ -197,6 +284,7 @@ export default function CoordinatorLiveScoringPage() {
   });
 
   const saveXiMutation = useMutation({
+    retry: false,
     mutationFn: async ({
       teamId,
       playerIds,
@@ -216,6 +304,7 @@ export default function CoordinatorLiveScoringPage() {
   });
 
   const startInningsMutation = useMutation({
+    retry: false,
     mutationFn: async (inningsNumber: 1 | 2) => {
       if (!match) throw new Error("Select a match first.");
       if (match.status !== "LIVE") {
@@ -265,6 +354,7 @@ export default function CoordinatorLiveScoringPage() {
   });
 
   const battingPairMutation = useMutation({
+    retry: false,
     mutationFn: async () => {
       const state = scoringStateQuery.data;
       if (!current || !state) throw new Error("Scoring state unavailable.");
@@ -277,7 +367,7 @@ export default function CoordinatorLiveScoringPage() {
     },
     onSuccess: () => {
       setError(null);
-      setNotice("Opening batters saved.");
+      setNotice("Batting pair saved.");
       setStrikerId("");
       setNonStrikerId("");
       refreshAll();
@@ -286,6 +376,7 @@ export default function CoordinatorLiveScoringPage() {
   });
 
   const bowlerMutation = useMutation({
+    retry: false,
     mutationFn: async () => {
       const state = scoringStateQuery.data;
       if (!current || !state) throw new Error("Scoring state unavailable.");
@@ -303,12 +394,33 @@ export default function CoordinatorLiveScoringPage() {
     onError: (err) => handleError(err, "Unable to save bowler."),
   });
 
+  const scoreMutation = useMutation({
+    retry: false,
+    mutationFn: (payload: Record<string, unknown>) => createScoreEvent(payload),
+    onSuccess: () => {
+      setError(null);
+      setNotice(null);
+      setActivePanel(null);
+      setExtraRuns(0);
+      setNoBallBatRuns(0);
+      setNoBallExtraRuns(0);
+      setIncomingBatterId("");
+      setFielderId("");
+      setAssistFielderId("");
+      setWicketCompletedRuns(0);
+      setWicketNoBallBatRuns(0);
+      refreshAll();
+    },
+    onError: (err) => handleError(err, "Unable to record score event."),
+  });
+
   const isSaving =
     setupMutation.isPending ||
     saveXiMutation.isPending ||
     startInningsMutation.isPending ||
     battingPairMutation.isPending ||
-    bowlerMutation.isPending;
+    bowlerMutation.isPending ||
+    scoreMutation.isPending;
 
   const teamName = (id?: string | null) =>
     id === match?.teamAId
@@ -340,11 +452,16 @@ export default function CoordinatorLiveScoringPage() {
     (innings.length === 0 ||
       (innings.length === 1 && innings[0].status === "NOT_STARTED"));
 
+  const innings1Completed =
+    Boolean(match) &&
+    match?.status === "LIVE" &&
+    innings.length === 1 &&
+    (innings[0].status === "COMPLETED" || innings[0].status === "DECLARED");
+
   const canStartInnings2 =
     Boolean(match) &&
     match?.status === "LIVE" &&
-    ((innings.length === 1 &&
-      (innings[0].status === "COMPLETED" || innings[0].status === "DECLARED")) ||
+    (innings1Completed ||
       (innings.length === 2 && innings[1].status === "NOT_STARTED"));
 
   const scoringState = scoringStateQuery.data;
@@ -372,11 +489,24 @@ export default function CoordinatorLiveScoringPage() {
       : xiData.teamB.players;
   }, [xiData, scoringState]);
 
+  const bowlingSquadPlayers: PlayingXIPlayer[] = useMemo(() => {
+    const squad = currentBowlingSquadQuery.data ?? [];
+    if (squad.length > 0) {
+      return squad.map((m) => ({
+        id: m.user.id,
+        fullName: m.user.fullName,
+        rollNumber: null,
+      }));
+    }
+    return bowlingXIPlayers;
+  }, [currentBowlingSquadQuery.data, bowlingXIPlayers]);
+
   const playerName = (id: string | null | undefined) => {
     if (!id) return "—";
     const all = [
       ...(xiData?.teamA.players ?? []),
       ...(xiData?.teamB.players ?? []),
+      ...bowlingSquadPlayers,
     ];
     return all.find((p) => p.id === id)?.fullName ?? id;
   };
@@ -399,6 +529,195 @@ export default function CoordinatorLiveScoringPage() {
     Number(playersPerSide) || 11,
   );
 
+  // Scoring helpers
+  const submitNormalRuns = (runs: number) => {
+    if (!scoringState) return;
+    scoreMutation.mutate({
+      inningsId: scoringState.innings.id,
+      eventType: "DELIVERY",
+      bowlerId: scoringState.innings.currentBowlerId,
+      extraType: null,
+      runsOffBat: runs,
+      extras: 0,
+      completedRuns: runs === 4 || runs === 6 ? 0 : runs,
+    });
+  };
+
+  const openPanel = (panel: ActivePadPanel) => {
+    if (activePanel === panel) {
+      setActivePanel(null);
+      return;
+    }
+    setActivePanel(panel);
+    if (panel === "WIDE" || panel === "NO_BALL") {
+      setExtraRuns(0);
+      setNoBallBatRuns(0);
+      setNoBallExtraRuns(0);
+    } else if (panel === "BYE" || panel === "LEG_BYE") {
+      setExtraRuns(1);
+    } else if (panel === "PENALTY") {
+      setPenaltyRuns(5);
+    } else if (panel === "WICKET" && scoringState) {
+      setWicketDelivery("NORMAL");
+      setDismissalType("BOWLED");
+      setDismissedPlayerId(scoringState.innings.currentStrikerId ?? "");
+      setIncomingBatterId("");
+      setFielderId("");
+      setAssistFielderId("");
+      setWicketCompletedRuns(0);
+      setWicketNoBallBatRuns(0);
+    }
+  };
+
+  const onWicketDeliveryChange = (mode: DeliveryExtraMode) => {
+    setWicketDelivery(mode);
+    const allowed = DISMISSALS_BY_DELIVERY[mode];
+    const nextDismissal = allowed.includes(dismissalType)
+      ? dismissalType
+      : allowed[0];
+    setDismissalType(nextDismissal);
+    if (
+      nextDismissal !== "RUN_OUT" &&
+      nextDismissal !== "OBSTRUCTING_FIELD" &&
+      scoringState?.innings.currentStrikerId
+    ) {
+      setDismissedPlayerId(scoringState.innings.currentStrikerId);
+      setWicketCompletedRuns(0);
+      setWicketNoBallBatRuns(0);
+    } else if (
+      (mode === "BYE" || mode === "LEG_BYE") &&
+      wicketCompletedRuns < 1
+    ) {
+      setWicketCompletedRuns(1);
+    }
+  };
+
+  const onDismissalTypeChange = (next: DismissalType) => {
+    setDismissalType(next);
+    setFielderId("");
+    setAssistFielderId("");
+    if (
+      next !== "RUN_OUT" &&
+      next !== "OBSTRUCTING_FIELD" &&
+      scoringState?.innings.currentStrikerId
+    ) {
+      setDismissedPlayerId(scoringState.innings.currentStrikerId);
+      setWicketCompletedRuns(0);
+      setWicketNoBallBatRuns(0);
+    }
+  };
+
+  const isRunOutOrObstruct =
+    dismissalType === "RUN_OUT" || dismissalType === "OBSTRUCTING_FIELD";
+  const isFinalWicket = Boolean(
+    scoringState &&
+      scoringState.innings.wickets + 1 >= scoringState.match.playersPerSide - 1,
+  );
+  const isWicketLegalBall =
+    wicketDelivery === "NORMAL" ||
+    wicketDelivery === "BYE" ||
+    wicketDelivery === "LEG_BYE";
+  const isFinalLegalBall = Boolean(
+    scoringState &&
+      isWicketLegalBall &&
+      scoringState.innings.effectiveOversLimit !== null &&
+      scoringState.innings.totalBalls + 1 >=
+        scoringState.innings.effectiveOversLimit * 6,
+  );
+  const needsIncomingBatter = !isFinalWicket && !isFinalLegalBall;
+
+  const fielderRequired =
+    dismissalType === "CAUGHT" || dismissalType === "STUMPED";
+  const showFielderPicker =
+    dismissalType === "CAUGHT" ||
+    dismissalType === "STUMPED" ||
+    dismissalType === "RUN_OUT";
+
+  const fielderOptions = useMemo(() => {
+    if (!scoringState) return [];
+    if (dismissalType === "STUMPED") {
+      return bowlingXIPlayers
+        .filter((p) => p.id !== scoringState.innings.currentBowlerId)
+        .map((p) => ({ value: p.id, label: p.fullName }));
+    }
+    return bowlingSquadPlayers.map((p) => ({
+      value: p.id,
+      label:
+        p.id === scoringState.innings.currentBowlerId
+          ? `${p.fullName} (Bowler)`
+          : p.fullName,
+    }));
+  }, [dismissalType, bowlingXIPlayers, bowlingSquadPlayers, scoringState]);
+
+  const incomingBatterOptions = useMemo(() => {
+    if (!scoringState) return [];
+    return battingXIPlayers
+      .filter(
+        (p) =>
+          p.id !== scoringState.innings.currentStrikerId &&
+          p.id !== scoringState.innings.currentNonStrikerId &&
+          !scoringState.dismissedPlayerIds.includes(p.id) &&
+          !scoringState.retiredHurtPlayerIds.includes(p.id),
+      )
+      .map((p) => ({ value: p.id, label: p.fullName }));
+  }, [battingXIPlayers, scoringState]);
+
+  const canConfirmWicket =
+    Boolean(scoringState) &&
+    Boolean(dismissedPlayerId) &&
+    (!needsIncomingBatter || Boolean(incomingBatterId)) &&
+    (!fielderRequired || Boolean(fielderId)) &&
+    !(
+      (wicketDelivery === "BYE" || wicketDelivery === "LEG_BYE") &&
+      wicketCompletedRuns < 1
+    );
+
+  const submitWicket = () => {
+    if (!scoringState || !canConfirmWicket) return;
+    const extraType =
+      wicketDelivery === "NORMAL" ? null : wicketDelivery;
+    const penalty =
+      wicketDelivery === "WIDE" || wicketDelivery === "NO_BALL" ? 1 : 0;
+
+    let runsOffBat = 0;
+    let extras = penalty;
+    let completedRuns = 0;
+
+    if (isRunOutOrObstruct) {
+      completedRuns = wicketCompletedRuns;
+      if (wicketDelivery === "NORMAL") {
+        runsOffBat = completedRuns;
+        extras = 0;
+      } else if (wicketDelivery === "WIDE") {
+        runsOffBat = 0;
+        extras = 1 + completedRuns;
+      } else if (wicketDelivery === "NO_BALL") {
+        runsOffBat = Math.min(wicketNoBallBatRuns, completedRuns);
+        extras = 1 + Math.max(0, completedRuns - runsOffBat);
+      } else {
+        runsOffBat = 0;
+        extras = completedRuns;
+      }
+    }
+
+    scoreMutation.mutate({
+      inningsId: scoringState.innings.id,
+      eventType: "DELIVERY",
+      bowlerId: scoringState.innings.currentBowlerId,
+      extraType,
+      runsOffBat,
+      extras,
+      completedRuns,
+      dismissedPlayerId,
+      dismissalType,
+      incomingBatterId: needsIncomingBatter ? incomingBatterId : null,
+      ...(fielderId ? { fielderId } : {}),
+      ...(dismissalType === "RUN_OUT" && assistFielderId
+        ? { assistFielderId }
+        : {}),
+    });
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -407,7 +726,7 @@ export default function CoordinatorLiveScoringPage() {
         </h1>
         <p className="mt-1 text-sm text-secondary">
           {mySport
-            ? `Match setup, playing XIs, and innings start for ${mySport.name}.`
+            ? `Score your ${mySport.name} matches ball by ball.`
             : "Loading your assigned sport…"}
         </p>
       </div>
@@ -695,24 +1014,33 @@ export default function CoordinatorLiveScoringPage() {
       )}
 
       {canStartInnings2 && (
-        <section className="max-w-[760px] rounded-2xl border border-line bg-white p-6 max-md:p-4">
-          <h2 className="font-display text-xl font-extrabold text-ink">
-            Start second innings
-          </h2>
-          <p className="mt-1 text-sm text-secondary">
-            {teamName(innings[0].bowlingTeamId)} will bat · Target{" "}
-            {innings[0].totalRuns + 1}
-          </p>
-          <button
-            type="button"
-            disabled={isSaving}
-            onClick={() => startInningsMutation.mutate(2)}
-            className="mt-4 min-h-[48px] rounded-full bg-live px-7 py-3 font-extrabold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {startInningsMutation.isPending
-              ? "Starting…"
-              : "● Start innings 2"}
-          </button>
+        <section className="max-w-[760px] space-y-4">
+          <div className="rounded-2xl border border-line bg-white p-6 max-md:p-4">
+            <p className="text-xs font-extrabold uppercase tracking-wide text-secondary">
+              Innings 1 {innings[0].status.toLowerCase()}
+            </p>
+            <h2 className="mt-1 font-display text-2xl font-extrabold text-ink">
+              {teamName(innings[0].battingTeamId)} {innings[0].totalRuns}/
+              {innings[0].wickets}{" "}
+              <span className="text-base font-bold text-secondary">
+                ({overs(innings[0].totalBalls)} overs)
+              </span>
+            </h2>
+            <p className="mt-2 text-sm font-semibold text-secondary">
+              {teamName(innings[0].bowlingTeamId)} need{" "}
+              {innings[0].totalRuns + 1} runs to win.
+            </p>
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={() => startInningsMutation.mutate(2)}
+              className="mt-5 min-h-[48px] rounded-full bg-live px-7 py-3 font-extrabold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {startInningsMutation.isPending
+                ? "Starting…"
+                : "● Start innings 2"}
+            </button>
+          </div>
         </section>
       )}
 
@@ -735,11 +1063,23 @@ export default function CoordinatorLiveScoringPage() {
                   {scoringState.innings.effectiveOversLimit ?? "—"} overs
                 </span>
               </p>
+              {scoringState.innings.targetRuns !== null && (
+                <p className="mt-2 text-sm font-bold text-white/80">
+                  Need{" "}
+                  {Math.max(
+                    0,
+                    scoringState.innings.targetRuns -
+                      scoringState.innings.totalRuns,
+                  )}{" "}
+                  more runs
+                </p>
+              )}
+
               <div className="mt-4 grid grid-cols-3 gap-3 text-sm max-md:grid-cols-1">
                 <div>
                   <span className="text-white/60">Striker: </span>
                   <span className="font-bold">
-                    {playerName(scoringState.innings.currentStrikerId)}
+                    {playerName(scoringState.innings.currentStrikerId)}*
                   </span>
                 </div>
                 <div>
@@ -754,6 +1094,33 @@ export default function CoordinatorLiveScoringPage() {
                     {playerName(scoringState.innings.currentBowlerId)}
                   </span>
                 </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-xs font-bold uppercase tracking-wide text-white/60">
+                  This over:
+                </span>
+                {scoringState.currentOverEvents.length === 0 ? (
+                  <span className="text-sm font-semibold text-white/60">—</span>
+                ) : (
+                  scoringState.currentOverEvents.map((ev) => {
+                    const chip = formatOverEventChip(ev);
+                    return (
+                      <span
+                        key={ev.id}
+                        className={`flex h-8 min-w-8 items-center justify-center rounded-full px-2 text-[12px] font-extrabold ${
+                          chip.tone === "wicket"
+                            ? "bg-live text-white"
+                            : chip.tone === "boundary"
+                              ? "bg-primary text-white"
+                              : "bg-white/15 text-white"
+                        }`}
+                      >
+                        {chip.label}
+                      </span>
+                    );
+                  })
+                )}
               </div>
             </div>
 
@@ -829,14 +1196,16 @@ export default function CoordinatorLiveScoringPage() {
             {needsBowler && (
               <div className="rounded-2xl border border-line bg-white p-6 max-md:p-4">
                 <h2 className="font-display text-xl font-extrabold text-ink">
-                  Select opening bowler
+                  {scoringState.innings.totalBalls === 0
+                    ? "Select opening bowler"
+                    : "Over complete — select next bowler"}
                 </h2>
                 <div className="mt-4 max-w-[360px]">
-                  <label htmlFor="opening-bowler" className="label">
+                  <label htmlFor="next-bowler" className="label">
                     Bowler
                   </label>
                   <PremiumSelect
-                    id="opening-bowler"
+                    id="next-bowler"
                     value={bowlerId}
                     placeholder="Select bowler"
                     options={bowlingXIPlayers.map((p) => {
@@ -873,14 +1242,542 @@ export default function CoordinatorLiveScoringPage() {
             )}
 
             {!needsBattingPair && !needsBowler && (
-              <div className="rounded-2xl border border-line bg-white p-6 max-md:p-4">
-                <h2 className="font-display text-lg font-extrabold text-ink">
-                  Innings ready for live scoring
-                </h2>
-                <p className="mt-1 text-sm text-secondary">
-                  Opening batters and bowler are set on the server. Ball-by-ball
-                  scoring controls will be added in Stage 5C.
-                </p>
+              <div className="rounded-2xl border border-line bg-white p-5 max-md:p-4">
+                <div className="grid grid-cols-4 gap-3 max-sm:grid-cols-3">
+                  {[0, 1, 2, 3, 4, 6].map((runs) => (
+                    <button
+                      key={runs}
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => submitNormalRuns(runs)}
+                      className={`min-h-[58px] rounded-2xl font-display text-[22px] font-extrabold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                        runs === 4 || runs === 6
+                          ? "bg-primary text-white hover:bg-primary-hover"
+                          : "bg-subtle text-ink hover:bg-soft"
+                      }`}
+                    >
+                      {runs}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => openPanel("WICKET")}
+                    className={`col-span-2 min-h-[58px] rounded-2xl font-display text-[20px] font-extrabold transition disabled:cursor-not-allowed disabled:opacity-50 max-sm:col-span-3 ${
+                      activePanel === "WICKET"
+                        ? "bg-ink text-white"
+                        : "bg-live text-white hover:opacity-90"
+                    }`}
+                  >
+                    WICKET
+                  </button>
+                </div>
+
+                <div className="mt-3 grid grid-cols-5 gap-2.5 max-sm:grid-cols-2">
+                  {(
+                    [
+                      ["WIDE", "Wide"],
+                      ["NO_BALL", "No ball"],
+                      ["BYE", "Bye"],
+                      ["LEG_BYE", "Leg bye"],
+                      ["PENALTY", "Penalty"],
+                    ] as const
+                  ).map(([panel, label]) => (
+                    <button
+                      key={panel}
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => openPanel(panel)}
+                      className={`min-h-[48px] rounded-xl border text-sm font-extrabold transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                        activePanel === panel
+                          ? "border-primary bg-soft text-primary"
+                          : "border-line text-ink hover:border-primary/50"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {activePanel === "WIDE" && (
+                  <div className="mt-4 rounded-2xl border border-line bg-subtle p-4">
+                    <p className="font-display text-base font-extrabold text-ink">
+                      Wide + additional runs
+                    </p>
+                    <p className="mt-0.5 text-xs text-secondary">
+                      Total credited: {1 + extraRuns} ({extraRuns} completed)
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {[0, 1, 2, 3, 4].map((add) => (
+                        <button
+                          key={add}
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => setExtraRuns(add)}
+                          className={`min-h-[44px] min-w-[48px] rounded-xl border px-3 font-extrabold ${
+                            extraRuns === add
+                              ? "border-primary bg-soft text-primary"
+                              : "border-line bg-white text-ink"
+                          }`}
+                        >
+                          +{add}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="mt-4 flex gap-3">
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() =>
+                          scoreMutation.mutate({
+                            inningsId: scoringState.innings.id,
+                            eventType: "DELIVERY",
+                            bowlerId: scoringState.innings.currentBowlerId,
+                            extraType: "WIDE",
+                            runsOffBat: 0,
+                            extras: 1 + extraRuns,
+                            completedRuns: extraRuns,
+                          })
+                        }
+                        className="min-h-[44px] rounded-full bg-primary px-6 py-2 text-sm font-extrabold text-white disabled:opacity-50"
+                      >
+                        {scoreMutation.isPending ? "Saving…" : "Record wide"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => setActivePanel(null)}
+                        className="min-h-[44px] rounded-full border border-line bg-white px-5 py-2 text-sm font-extrabold text-ink"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {activePanel === "NO_BALL" && (
+                  <div className="mt-4 rounded-2xl border border-line bg-subtle p-4">
+                    <p className="font-display text-base font-extrabold text-ink">
+                      No-ball runs
+                    </p>
+                    <p className="mt-0.5 text-xs text-secondary">
+                      Total credited: {1 + noBallBatRuns + noBallExtraRuns}
+                    </p>
+
+                    <p className="label mt-3">Runs off bat</p>
+                    <div className="flex flex-wrap gap-2">
+                      {[0, 1, 2, 3, 4, 6].map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => setNoBallBatRuns(r)}
+                          className={`min-h-[44px] min-w-[46px] rounded-xl border px-3 font-extrabold ${
+                            noBallBatRuns === r
+                              ? "border-primary bg-soft text-primary"
+                              : "border-line bg-white text-ink"
+                          }`}
+                        >
+                          {r}
+                        </button>
+                      ))}
+                    </div>
+
+                    <p className="label mt-3">Additional extras (byes/leg-byes)</p>
+                    <div className="flex flex-wrap gap-2">
+                      {[0, 1, 2, 3, 4].map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => setNoBallExtraRuns(r)}
+                          className={`min-h-[44px] min-w-[46px] rounded-xl border px-3 font-extrabold ${
+                            noBallExtraRuns === r
+                              ? "border-primary bg-soft text-primary"
+                              : "border-line bg-white text-ink"
+                          }`}
+                        >
+                          +{r}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="mt-4 flex gap-3">
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => {
+                          const completed =
+                            noBallBatRuns === 4 || noBallBatRuns === 6
+                              ? noBallExtraRuns
+                              : noBallBatRuns + noBallExtraRuns;
+                          scoreMutation.mutate({
+                            inningsId: scoringState.innings.id,
+                            eventType: "DELIVERY",
+                            bowlerId: scoringState.innings.currentBowlerId,
+                            extraType: "NO_BALL",
+                            runsOffBat: noBallBatRuns,
+                            extras: 1 + noBallExtraRuns,
+                            completedRuns: completed,
+                          });
+                        }}
+                        className="min-h-[44px] rounded-full bg-primary px-6 py-2 text-sm font-extrabold text-white disabled:opacity-50"
+                      >
+                        {scoreMutation.isPending ? "Saving…" : "Record no-ball"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => setActivePanel(null)}
+                        className="min-h-[44px] rounded-full border border-line bg-white px-5 py-2 text-sm font-extrabold text-ink"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {(activePanel === "BYE" || activePanel === "LEG_BYE") && (
+                  <div className="mt-4 rounded-2xl border border-line bg-subtle p-4">
+                    <p className="font-display text-base font-extrabold text-ink">
+                      {activePanel === "BYE" ? "Bye runs" : "Leg-bye runs"}
+                    </p>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {[1, 2, 3, 4, 5].map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => setExtraRuns(r)}
+                          className={`min-h-[44px] min-w-[48px] rounded-xl border px-3 font-extrabold ${
+                            extraRuns === r
+                              ? "border-primary bg-soft text-primary"
+                              : "border-line bg-white text-ink"
+                          }`}
+                        >
+                          {r}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="mt-4 flex gap-3">
+                      <button
+                        type="button"
+                        disabled={isSaving || extraRuns < 1}
+                        onClick={() =>
+                          scoreMutation.mutate({
+                            inningsId: scoringState.innings.id,
+                            eventType: "DELIVERY",
+                            bowlerId: scoringState.innings.currentBowlerId,
+                            extraType: activePanel,
+                            runsOffBat: 0,
+                            extras: extraRuns,
+                            completedRuns: extraRuns === 4 ? 0 : extraRuns,
+                          })
+                        }
+                        className="min-h-[44px] rounded-full bg-primary px-6 py-2 text-sm font-extrabold text-white disabled:opacity-50"
+                      >
+                        {scoreMutation.isPending
+                          ? "Saving…"
+                          : activePanel === "BYE"
+                            ? "Record bye"
+                            : "Record leg-bye"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => setActivePanel(null)}
+                        className="min-h-[44px] rounded-full border border-line bg-white px-5 py-2 text-sm font-extrabold text-ink"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {activePanel === "PENALTY" && (
+                  <div className="mt-4 rounded-2xl border border-line bg-subtle p-4">
+                    <p className="font-display text-base font-extrabold text-ink">
+                      Penalty runs (awarded to batting team)
+                    </p>
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      {[5, 1, 2, 3, 4].map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() => setPenaltyRuns(r)}
+                          className={`min-h-[44px] min-w-[48px] rounded-xl border px-3 font-extrabold ${
+                            penaltyRuns === r
+                              ? "border-primary bg-soft text-primary"
+                              : "border-line bg-white text-ink"
+                          }`}
+                        >
+                          +{r}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="mt-4 flex gap-3">
+                      <button
+                        type="button"
+                        disabled={isSaving || penaltyRuns < 1}
+                        onClick={() =>
+                          scoreMutation.mutate({
+                            inningsId: scoringState.innings.id,
+                            eventType: "PENALTY_RUNS",
+                            extraType: "PENALTY",
+                            runsOffBat: 0,
+                            extras: penaltyRuns,
+                            completedRuns: 0,
+                          })
+                        }
+                        className="min-h-[44px] rounded-full bg-primary px-6 py-2 text-sm font-extrabold text-white disabled:opacity-50"
+                      >
+                        {scoreMutation.isPending ? "Saving…" : "Record penalty"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => setActivePanel(null)}
+                        className="min-h-[44px] rounded-full border border-line bg-white px-5 py-2 text-sm font-extrabold text-ink"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {activePanel === "WICKET" && (
+                  <div className="mt-4 rounded-2xl border border-live/25 bg-[#FFF5F4] p-4">
+                    <p className="font-display text-lg font-extrabold text-ink">
+                      Wicket details
+                    </p>
+
+                    <div className="mt-3 grid grid-cols-2 gap-3 max-md:grid-cols-1">
+                      <div>
+                        <label htmlFor="wicket-delivery" className="label">
+                          Delivery type
+                        </label>
+                        <PremiumSelect
+                          id="wicket-delivery"
+                          value={wicketDelivery}
+                          placeholder="Delivery type"
+                          options={[
+                            { value: "NORMAL", label: "Normal delivery" },
+                            { value: "WIDE", label: "Wide" },
+                            { value: "NO_BALL", label: "No-ball" },
+                            { value: "BYE", label: "Bye" },
+                            { value: "LEG_BYE", label: "Leg-bye" },
+                          ]}
+                          onChange={(val) =>
+                            onWicketDeliveryChange(val as DeliveryExtraMode)
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="wicket-dismissal" className="label">
+                          Dismissal type
+                        </label>
+                        <PremiumSelect
+                          id="wicket-dismissal"
+                          value={dismissalType}
+                          placeholder="Dismissal"
+                          options={DISMISSALS_BY_DELIVERY[wicketDelivery].map(
+                            (d) => ({
+                              value: d,
+                              label: d.replaceAll("_", " "),
+                            }),
+                          )}
+                          onChange={(val) =>
+                            onDismissalTypeChange(val as DismissalType)
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-2 gap-3 max-md:grid-cols-1">
+                      <div>
+                        <label htmlFor="wicket-out" className="label">
+                          Dismissed batter
+                        </label>
+                        <PremiumSelect
+                          id="wicket-out"
+                          value={dismissedPlayerId}
+                          placeholder="Batter out"
+                          options={[
+                            ...(scoringState.innings.currentStrikerId
+                              ? [
+                                  {
+                                    value:
+                                      scoringState.innings.currentStrikerId,
+                                    label: `${playerName(
+                                      scoringState.innings.currentStrikerId,
+                                    )} (Striker)`,
+                                  },
+                                ]
+                              : []),
+                            ...(isRunOutOrObstruct &&
+                            scoringState.innings.currentNonStrikerId
+                              ? [
+                                  {
+                                    value:
+                                      scoringState.innings.currentNonStrikerId,
+                                    label: `${playerName(
+                                      scoringState.innings.currentNonStrikerId,
+                                    )} (Non-striker)`,
+                                  },
+                                ]
+                              : []),
+                          ]}
+                          onChange={setDismissedPlayerId}
+                        />
+                      </div>
+
+                      {needsIncomingBatter ? (
+                        <div>
+                          <label htmlFor="wicket-incoming" className="label">
+                            Incoming batter
+                          </label>
+                          <PremiumSelect
+                            id="wicket-incoming"
+                            value={incomingBatterId}
+                            placeholder="Select incoming batter"
+                            options={incomingBatterOptions}
+                            onChange={setIncomingBatterId}
+                          />
+                        </div>
+                      ) : (
+                        <div className="flex items-end">
+                          <p className="rounded-xl border border-line bg-white px-3 py-2.5 text-xs font-semibold text-secondary">
+                            {isFinalWicket
+                              ? "Final wicket — no incoming batter needed."
+                              : "Final ball of innings — no incoming batter needed."}
+                          </p>
+                        </div>
+                      )}
+                    </div>
+
+                    {showFielderPicker && (
+                      <div className="mt-3 grid grid-cols-2 gap-3 max-md:grid-cols-1">
+                        <div>
+                          <label htmlFor="wicket-fielder" className="label">
+                            Fielder {fielderRequired ? "*" : "(optional)"}
+                          </label>
+                          <PremiumSelect
+                            id="wicket-fielder"
+                            value={fielderId}
+                            placeholder="Select fielder"
+                            options={fielderOptions}
+                            onChange={(val) => {
+                              setFielderId(val);
+                              if (val === assistFielderId) {
+                                setAssistFielderId("");
+                              }
+                            }}
+                          />
+                        </div>
+                        {dismissalType === "RUN_OUT" && (
+                          <div>
+                            <label htmlFor="wicket-assist" className="label">
+                              Assist fielder (optional)
+                            </label>
+                            <PremiumSelect
+                              id="wicket-assist"
+                              value={assistFielderId}
+                              placeholder="None"
+                              options={fielderOptions
+                                .filter((o) => o.value !== fielderId)
+                                .map((o) => ({
+                                  ...o,
+                                  disabled: !fielderId,
+                                }))}
+                              onChange={setAssistFielderId}
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {isRunOutOrObstruct && (
+                      <div className="mt-3 space-y-3">
+                        <div>
+                          <p className="label">Completed runs</p>
+                          <div className="flex flex-wrap gap-2">
+                            {(wicketDelivery === "BYE" ||
+                            wicketDelivery === "LEG_BYE"
+                              ? [1, 2, 3]
+                              : [0, 1, 2, 3]
+                            ).map((r) => (
+                              <button
+                                key={r}
+                                type="button"
+                                disabled={isSaving}
+                                onClick={() => {
+                                  setWicketCompletedRuns(r);
+                                  if (wicketNoBallBatRuns > r) {
+                                    setWicketNoBallBatRuns(r);
+                                  }
+                                }}
+                                className={`min-h-[42px] min-w-[46px] rounded-xl border px-3 font-extrabold ${
+                                  wicketCompletedRuns === r
+                                    ? "border-primary bg-soft text-primary"
+                                    : "border-line bg-white text-ink"
+                                }`}
+                              >
+                                {r}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        {wicketDelivery === "NO_BALL" &&
+                          wicketCompletedRuns > 0 && (
+                            <div>
+                              <p className="label">Runs off bat (of {wicketCompletedRuns})</p>
+                              <div className="flex flex-wrap gap-2">
+                                {Array.from(
+                                  { length: wicketCompletedRuns + 1 },
+                                  (_, idx) => idx,
+                                ).map((r) => (
+                                  <button
+                                    key={r}
+                                    type="button"
+                                    disabled={isSaving}
+                                    onClick={() => setWicketNoBallBatRuns(r)}
+                                    className={`min-h-[42px] min-w-[46px] rounded-xl border px-3 font-extrabold ${
+                                      wicketNoBallBatRuns === r
+                                        ? "border-primary bg-soft text-primary"
+                                        : "border-line bg-white text-ink"
+                                    }`}
+                                  >
+                                    {r}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                      </div>
+                    )}
+
+                    <div className="mt-4 flex gap-3">
+                      <button
+                        type="button"
+                        disabled={isSaving || !canConfirmWicket}
+                        onClick={submitWicket}
+                        className="min-h-[44px] rounded-full bg-live px-6 py-2.5 text-sm font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {scoreMutation.isPending ? "Saving…" : "Confirm wicket"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => setActivePanel(null)}
+                        className="min-h-[44px] rounded-full border border-line bg-white px-5 py-2.5 text-sm font-extrabold text-ink"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -888,12 +1785,25 @@ export default function CoordinatorLiveScoringPage() {
 
       {match?.status === "COMPLETED" && (
         <section className="max-w-[760px] rounded-2xl border border-line bg-white p-8 text-center max-md:p-5">
-          <h2 className="font-display text-2xl font-extrabold text-ink">
+          <p className="text-xs font-extrabold uppercase tracking-wide text-primary">
+            Match completed
+          </p>
+          <h2 className="mt-1 font-display text-2xl font-extrabold text-ink">
             {match.resultDescription ?? "Match completed"}
           </h2>
+          {innings.length > 0 && (
+            <div className="mt-4 flex flex-wrap justify-center gap-4 text-sm font-bold text-secondary">
+              {innings.map((inn) => (
+                <span key={inn.id}>
+                  {teamName(inn.battingTeamId)} {inn.totalRuns}/{inn.wickets} (
+                  {overs(inn.totalBalls)})
+                </span>
+              ))}
+            </div>
+          )}
           <Link
             to="/coordinator/matches"
-            className="mt-5 inline-block rounded-full bg-primary px-6 py-2.5 font-extrabold text-white"
+            className="mt-6 inline-block rounded-full bg-primary px-6 py-2.5 font-extrabold text-white"
           >
             Back to matches
           </Link>
