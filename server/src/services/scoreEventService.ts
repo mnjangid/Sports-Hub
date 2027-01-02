@@ -215,6 +215,87 @@ function calculateNextBattingPair(input: StrikeRotationInput): BattingPair | nul
   };
 }
 
+export function computeDefaultMaxOversPerBowler(
+  totalOvers: number,
+  playersPerSide: number,
+): number {
+  return Math.max(
+    Math.ceil(totalOvers / 5),
+    Math.ceil(totalOvers / playersPerSide),
+  );
+}
+
+export function validateMaxOversPerBowler(
+  maxOversPerBowler: number,
+  totalOvers: number,
+  playersPerSide: number,
+) {
+  if (!Number.isInteger(maxOversPerBowler) || maxOversPerBowler < 1) {
+    throw new AppError(400, "maxOversPerBowler must be a positive integer");
+  }
+
+  if (maxOversPerBowler > totalOvers) {
+    throw new AppError(400, "maxOversPerBowler cannot exceed totalOvers");
+  }
+
+  if (maxOversPerBowler * playersPerSide < totalOvers) {
+    throw new AppError(
+      400,
+      "maxOversPerBowler * playersPerSide must be at least totalOvers",
+    );
+  }
+}
+
+export function resolveEffectiveInningsLimits(params: {
+  inningsNumber: number;
+  oversLimit: number | null;
+  maxOversPerBowler: number | null;
+  innings1OversLimit?: number | null;
+  innings1MaxOversPerBowler?: number | null;
+  matchTotalOvers: number | null;
+  matchMaxOversPerBowler: number | null;
+  playersPerSide: number;
+}) {
+  const {
+    inningsNumber,
+    oversLimit,
+    maxOversPerBowler,
+    innings1OversLimit = null,
+    innings1MaxOversPerBowler = null,
+    matchTotalOvers,
+    matchMaxOversPerBowler,
+    playersPerSide,
+  } = params;
+
+  const effectiveOversLimit =
+    oversLimit ??
+    (inningsNumber === 2 ? innings1OversLimit : null) ??
+    matchTotalOvers;
+
+  let effectiveMaxOversPerBowler: number | null;
+  if (maxOversPerBowler !== null) {
+    effectiveMaxOversPerBowler = maxOversPerBowler;
+  } else if (oversLimit !== null) {
+    effectiveMaxOversPerBowler = computeDefaultMaxOversPerBowler(
+      oversLimit,
+      playersPerSide,
+    );
+  } else if (inningsNumber === 2 && innings1OversLimit !== null) {
+    effectiveMaxOversPerBowler =
+      innings1MaxOversPerBowler ??
+      computeDefaultMaxOversPerBowler(innings1OversLimit, playersPerSide);
+  } else {
+    effectiveMaxOversPerBowler =
+      (inningsNumber === 2 ? innings1MaxOversPerBowler : null) ??
+      matchMaxOversPerBowler;
+  }
+
+  return {
+    effectiveOversLimit,
+    effectiveMaxOversPerBowler,
+  };
+}
+
 export interface MatchResultComputation {
   winnerTeamId: string | null;
   resultDescription: string;
@@ -229,6 +310,7 @@ export function computeCricketMatchResult(params: {
   innings2BattingTeamName: string;
   innings2BattingTeamId: string;
   playersPerSide: number;
+  targetRuns?: number | null;
 }): MatchResultComputation {
   const {
     innings1TotalRuns,
@@ -239,9 +321,12 @@ export function computeCricketMatchResult(params: {
     innings2BattingTeamName,
     innings2BattingTeamId,
     playersPerSide,
+    targetRuns = null,
   } = params;
 
-  if (innings2TotalRuns > innings1TotalRuns) {
+  const parScore = targetRuns !== null ? targetRuns - 1 : innings1TotalRuns;
+
+  if (innings2TotalRuns > parScore) {
     const wicketsRemaining = playersPerSide - 1 - innings2Wickets;
     return {
       winnerTeamId: innings2BattingTeamId,
@@ -249,8 +334,8 @@ export function computeCricketMatchResult(params: {
     };
   }
 
-  if (innings2TotalRuns < innings1TotalRuns) {
-    const runMargin = innings1TotalRuns - innings2TotalRuns;
+  if (innings2TotalRuns < parScore) {
+    const runMargin = parScore - innings2TotalRuns;
     return {
       winnerTeamId: innings1BattingTeamId,
       resultDescription: `${innings1BattingTeamName} won by ${runMargin} runs`,
@@ -555,10 +640,49 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
           throw new AppError(404, "Innings not found.");
         }
 
+        let innings1ForContext: {
+          totalRuns: number;
+          oversLimit: number | null;
+          maxOversPerBowler: number | null;
+          battingTeamId: string;
+          battingTeam: { name: string };
+        } | null = null;
+
+        if (innings.inningsNumber === 2) {
+          innings1ForContext = await tx.innings.findUnique({
+            where: {
+              matchId_inningsNumber: {
+                matchId: innings.matchId,
+                inningsNumber: 1,
+              },
+            },
+            select: {
+              totalRuns: true,
+              oversLimit: true,
+              maxOversPerBowler: true,
+              battingTeamId: true,
+              battingTeam: { select: { name: true } },
+            },
+          });
+        }
+
+        const { effectiveOversLimit, effectiveMaxOversPerBowler } =
+          resolveEffectiveInningsLimits({
+            inningsNumber: innings.inningsNumber,
+            oversLimit: innings.oversLimit ?? null,
+            maxOversPerBowler: innings.maxOversPerBowler ?? null,
+            innings1OversLimit: innings1ForContext?.oversLimit ?? null,
+            innings1MaxOversPerBowler:
+              innings1ForContext?.maxOversPerBowler ?? null,
+            matchTotalOvers: innings.match.totalOvers,
+            matchMaxOversPerBowler: innings.match.maxOversPerBowler,
+            playersPerSide: innings.match.playersPerSide,
+          });
+
         if (
-          innings.match.totalOvers === null ||
-          !Number.isInteger(innings.match.totalOvers) ||
-          innings.match.totalOvers <= 0
+          effectiveOversLimit === null ||
+          !Number.isInteger(effectiveOversLimit) ||
+          effectiveOversLimit <= 0
         ) {
           throw new AppError(
             409,
@@ -566,7 +690,7 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
           );
         }
 
-        const maxLegalBalls = innings.match.totalOvers * 6;
+        const maxLegalBalls = effectiveOversLimit * 6;
         const maxWickets = innings.match.playersPerSide - 1;
 
         if (innings.status !== "IN_PROGRESS") {
@@ -702,7 +826,7 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
             inningsId,
             bowlerId: currentBowlerId,
             totalBalls: innings.totalBalls,
-            maxOversPerBowler: match.maxOversPerBowler,
+            maxOversPerBowler: effectiveMaxOversPerBowler,
           });
 
           if (dismissedPlayerId && incomingBatterId) {
@@ -772,32 +896,11 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
           },
         });
 
-        let innings1ForTarget: {
-          totalRuns: number;
-          battingTeamId: string;
-          battingTeam: { name: string };
-        } | null = null;
-        let targetRuns: number | null = null;
-
-        if (innings.inningsNumber === 2) {
-          innings1ForTarget = await tx.innings.findUnique({
-            where: {
-              matchId_inningsNumber: {
-                matchId: innings.matchId,
-                inningsNumber: 1,
-              },
-            },
-            select: {
-              totalRuns: true,
-              battingTeamId: true,
-              battingTeam: { select: { name: true } },
-            },
-          });
-
-          if (innings1ForTarget) {
-            targetRuns = innings1ForTarget.totalRuns + 1;
-          }
-        }
+        const targetRuns =
+          innings.inningsNumber === 2
+            ? (innings.revisedTarget ??
+              (innings1ForContext ? innings1ForContext.totalRuns + 1 : null))
+            : null;
 
         const isAllOut = Boolean(
           dismissedPlayerId && innings.wickets + 1 >= maxWickets,
@@ -862,16 +965,17 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
           },
         });
 
-        if (inningsCompleted && innings.inningsNumber === 2 && innings1ForTarget) {
+        if (inningsCompleted && innings.inningsNumber === 2 && innings1ForContext) {
           const matchResult = computeCricketMatchResult({
-            innings1TotalRuns: innings1ForTarget.totalRuns,
-            innings1BattingTeamName: innings1ForTarget.battingTeam.name,
-            innings1BattingTeamId: innings1ForTarget.battingTeamId,
+            innings1TotalRuns: innings1ForContext.totalRuns,
+            innings1BattingTeamName: innings1ForContext.battingTeam.name,
+            innings1BattingTeamId: innings1ForContext.battingTeamId,
             innings2TotalRuns: nextTotalRuns,
             innings2Wickets: nextWickets,
             innings2BattingTeamName: innings.battingTeam.name,
             innings2BattingTeamId: innings.battingTeamId,
             playersPerSide: match.playersPerSide,
+            targetRuns,
           });
 
           await tx.match.update({

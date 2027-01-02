@@ -53,6 +53,16 @@ router.patch(
 );
 
 router.patch(
+  "/:id/limits",
+  authMiddleware,
+  requireRole("ADMIN", "COORDINATOR"),
+  requireTournamentSportAccess({
+    resource: "innings",
+  }),
+  inningsController.updateInningsLimits
+);
+
+router.patch(
   "/:id",
   authMiddleware,
   requireRole("ADMIN", "COORDINATOR"),

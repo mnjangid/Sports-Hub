@@ -543,3 +543,120 @@ export async function retireHurt(
   }
 }
 
+export async function updateInningsLimits(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const id = requireValidUuid(req.params.id, "id");
+    const authUser = res.locals.authUser;
+
+    if (!authUser?.userId) {
+      throw new AppError(401, "Authentication required.");
+    }
+
+    const {
+      oversLimit,
+      maxOversPerBowler,
+      revisedTarget,
+      expectedOversLimit,
+      expectedMaxOversPerBowler,
+      expectedRevisedTarget,
+    } = req.body ?? {};
+
+    if (expectedOversLimit === undefined) {
+      throw new AppError(400, "expectedOversLimit is required (null if unset).");
+    }
+    if (expectedMaxOversPerBowler === undefined) {
+      throw new AppError(
+        400,
+        "expectedMaxOversPerBowler is required (null if unset).",
+      );
+    }
+    if (expectedRevisedTarget === undefined) {
+      throw new AppError(
+        400,
+        "expectedRevisedTarget is required (null if unset).",
+      );
+    }
+
+    if (
+      expectedOversLimit !== null &&
+      (typeof expectedOversLimit !== "number" ||
+        !Number.isInteger(expectedOversLimit))
+    ) {
+      throw new AppError(400, "expectedOversLimit must be an integer or null.");
+    }
+    if (
+      expectedMaxOversPerBowler !== null &&
+      (typeof expectedMaxOversPerBowler !== "number" ||
+        !Number.isInteger(expectedMaxOversPerBowler))
+    ) {
+      throw new AppError(
+        400,
+        "expectedMaxOversPerBowler must be an integer or null.",
+      );
+    }
+    if (
+      expectedRevisedTarget !== null &&
+      (typeof expectedRevisedTarget !== "number" ||
+        !Number.isInteger(expectedRevisedTarget))
+    ) {
+      throw new AppError(
+        400,
+        "expectedRevisedTarget must be an integer or null.",
+      );
+    }
+
+    if (
+      oversLimit !== undefined &&
+      (typeof oversLimit !== "number" || !Number.isInteger(oversLimit) || oversLimit < 1)
+    ) {
+      throw new AppError(400, "oversLimit must be a positive integer.");
+    }
+    if (
+      maxOversPerBowler !== undefined &&
+      (typeof maxOversPerBowler !== "number" ||
+        !Number.isInteger(maxOversPerBowler) ||
+        maxOversPerBowler < 1)
+    ) {
+      throw new AppError(400, "maxOversPerBowler must be a positive integer.");
+    }
+    if (
+      revisedTarget !== undefined &&
+      (typeof revisedTarget !== "number" ||
+        !Number.isInteger(revisedTarget) ||
+        revisedTarget < 1)
+    ) {
+      throw new AppError(400, "revisedTarget must be a positive integer.");
+    }
+
+    const innings = await inningsService.updateInningsLimits(
+      id,
+      authUser.userId,
+      {
+        ...(oversLimit !== undefined && { oversLimit }),
+        ...(maxOversPerBowler !== undefined && { maxOversPerBowler }),
+        ...(revisedTarget !== undefined && { revisedTarget }),
+        expectedOversLimit,
+        expectedMaxOversPerBowler,
+        expectedRevisedTarget,
+      },
+    );
+
+    broadcastToMatch(innings.matchId, {
+      type: "SCORE_UPDATED",
+      matchId: innings.matchId,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Innings limits updated successfully.",
+      data: innings,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+

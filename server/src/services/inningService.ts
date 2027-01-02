@@ -5,7 +5,10 @@ import { AppError } from "../utils/appError.js";
 import logger from "../utils/logger.js";
 import {
   computeCricketMatchResult,
+  computeDefaultMaxOversPerBowler,
+  resolveEffectiveInningsLimits,
   validateBowlerEligibilityForInnings,
+  validateMaxOversPerBowler,
   withSerializationRetry,
 } from "./scoreEventService.js";
 
@@ -171,8 +174,8 @@ export async function getInnings(id: string, universityId: string) {
     throw new AppError(404, "Innings not found");
   }
 
-  let targetRuns: number | null = null;
-  if (innings.inningsNumber === 2) {
+  let targetRuns: number | null = innings.revisedTarget ?? null;
+  if (innings.inningsNumber === 2 && targetRuns === null) {
     const innings1 = await prisma.innings.findUnique({
       where: {
         matchId_inningsNumber: {
@@ -216,6 +219,7 @@ export async function updateInnings(
                 teamBId: true,
                 totalOvers: true,
                 playersPerSide: true,
+                maxOversPerBowler: true,
                 tossWinnerTeamId: true,
                 tossDecision: true,
               },
@@ -244,6 +248,8 @@ export async function updateInnings(
         let innings1ForResult: {
           totalRuns: number;
           status: InningsStatus;
+          oversLimit: number | null;
+          maxOversPerBowler: number | null;
           battingTeamId: string;
           bowlingTeamId: string;
           battingTeam: { name: string };
@@ -260,6 +266,8 @@ export async function updateInnings(
             select: {
               totalRuns: true,
               status: true,
+              oversLimit: true,
+              maxOversPerBowler: true,
               battingTeamId: true,
               bowlingTeamId: true,
               battingTeam: { select: { name: true } },
@@ -275,10 +283,22 @@ export async function updateInnings(
             );
           }
 
+          const { effectiveOversLimit } = resolveEffectiveInningsLimits({
+            inningsNumber: innings.inningsNumber,
+            oversLimit: innings.oversLimit ?? null,
+            maxOversPerBowler: innings.maxOversPerBowler ?? null,
+            innings1OversLimit: innings1ForResult?.oversLimit ?? null,
+            innings1MaxOversPerBowler:
+              innings1ForResult?.maxOversPerBowler ?? null,
+            matchTotalOvers: innings.match.totalOvers,
+            matchMaxOversPerBowler: innings.match.maxOversPerBowler,
+            playersPerSide: innings.match.playersPerSide,
+          });
+
           if (
-            innings.match.totalOvers === null ||
-            !Number.isInteger(innings.match.totalOvers) ||
-            innings.match.totalOvers <= 0
+            effectiveOversLimit === null ||
+            !Number.isInteger(effectiveOversLimit) ||
+            effectiveOversLimit <= 0
           ) {
             throw new AppError(
               409,
@@ -366,6 +386,12 @@ export async function updateInnings(
           },
         });
 
+        const targetRuns =
+          innings.inningsNumber === 2
+            ? (innings.revisedTarget ??
+              (innings1ForResult ? innings1ForResult.totalRuns + 1 : null))
+            : null;
+
         if (
           (input.status === "COMPLETED" || input.status === "DECLARED") &&
           innings.inningsNumber === 2 &&
@@ -380,6 +406,7 @@ export async function updateInnings(
             innings2BattingTeamName: innings.battingTeam.name,
             innings2BattingTeamId: innings.battingTeamId,
             playersPerSide: innings.match.playersPerSide,
+            targetRuns,
           });
 
           await tx.match.update({
@@ -391,11 +418,6 @@ export async function updateInnings(
             },
           });
         }
-
-        const targetRuns =
-          innings.inningsNumber === 2 && innings1ForResult
-            ? innings1ForResult.totalRuns + 1
-            : null;
 
         return {
           ...updatedInnings,
@@ -781,6 +803,8 @@ export async function updateBowler(
                 id: true,
                 status: true,
                 tournamentSportId: true,
+                totalOvers: true,
+                playersPerSide: true,
                 maxOversPerBowler: true,
               },
             },
@@ -823,11 +847,41 @@ export async function updateBowler(
           );
         }
 
+        let innings1Limits: {
+          oversLimit: number | null;
+          maxOversPerBowler: number | null;
+        } | null = null;
+        if (innings.inningsNumber === 2) {
+          innings1Limits = await tx.innings.findUnique({
+            where: {
+              matchId_inningsNumber: {
+                matchId: innings.matchId,
+                inningsNumber: 1,
+              },
+            },
+            select: {
+              oversLimit: true,
+              maxOversPerBowler: true,
+            },
+          });
+        }
+
+        const { effectiveMaxOversPerBowler } = resolveEffectiveInningsLimits({
+          inningsNumber: innings.inningsNumber,
+          oversLimit: innings.oversLimit ?? null,
+          maxOversPerBowler: innings.maxOversPerBowler ?? null,
+          innings1OversLimit: innings1Limits?.oversLimit ?? null,
+          innings1MaxOversPerBowler: innings1Limits?.maxOversPerBowler ?? null,
+          matchTotalOvers: innings.match.totalOvers,
+          matchMaxOversPerBowler: innings.match.maxOversPerBowler,
+          playersPerSide: innings.match.playersPerSide,
+        });
+
         await validateBowlerEligibilityForInnings(tx, {
           inningsId: id,
           bowlerId,
           totalBalls: innings.totalBalls,
-          maxOversPerBowler: innings.match.maxOversPerBowler,
+          maxOversPerBowler: effectiveMaxOversPerBowler,
         });
 
         const updatedInnings = await tx.innings.update({
@@ -853,6 +907,281 @@ export async function updateBowler(
     updatedBy,
     oldBowlerId: result.oldBowlerId,
     newBowlerId: bowlerId,
+  });
+
+  return result.updatedInnings;
+}
+
+export interface UpdateInningsLimitsInput {
+  oversLimit?: number;
+  maxOversPerBowler?: number;
+  revisedTarget?: number;
+  expectedOversLimit: number | null;
+  expectedMaxOversPerBowler: number | null;
+  expectedRevisedTarget: number | null;
+}
+
+export async function updateInningsLimits(
+  id: string,
+  updatedBy: string,
+  input: UpdateInningsLimitsInput,
+) {
+  const {
+    oversLimit,
+    maxOversPerBowler,
+    revisedTarget,
+    expectedOversLimit,
+    expectedMaxOversPerBowler,
+    expectedRevisedTarget,
+  } = input;
+
+  if (
+    oversLimit === undefined &&
+    maxOversPerBowler === undefined &&
+    revisedTarget === undefined
+  ) {
+    throw new AppError(
+      400,
+      "At least one of oversLimit, maxOversPerBowler, or revisedTarget must be provided.",
+    );
+  }
+
+  const result = await withSerializationRetry(() =>
+    prisma.$transaction(
+      async (tx) => {
+        const innings = await tx.innings.findUnique({
+          where: { id },
+          include: {
+            battingTeam: { select: { name: true } },
+            match: {
+              select: {
+                id: true,
+                status: true,
+                totalOvers: true,
+                playersPerSide: true,
+                maxOversPerBowler: true,
+              },
+            },
+          },
+        });
+
+        if (!innings) {
+          throw new AppError(404, "Innings not found.");
+        }
+
+        if (innings.match.status !== "LIVE") {
+          throw new AppError(409, "Match is not live.");
+        }
+
+        if (
+          innings.status !== "NOT_STARTED" &&
+          innings.status !== "IN_PROGRESS"
+        ) {
+          throw new AppError(
+            409,
+            "Innings limits can only be updated on NOT_STARTED or IN_PROGRESS innings.",
+          );
+        }
+
+        if (
+          innings.oversLimit !== expectedOversLimit ||
+          innings.maxOversPerBowler !== expectedMaxOversPerBowler ||
+          innings.revisedTarget !== expectedRevisedTarget
+        ) {
+          throw new AppError(
+            409,
+            "Innings limits or revised target have changed. Please refresh and try again.",
+          );
+        }
+
+        let innings1Context: {
+          totalRuns: number;
+          oversLimit: number | null;
+          maxOversPerBowler: number | null;
+          battingTeamId: string;
+          battingTeam: { name: string };
+        } | null = null;
+
+        if (innings.inningsNumber === 2) {
+          innings1Context = await tx.innings.findUnique({
+            where: {
+              matchId_inningsNumber: {
+                matchId: innings.matchId,
+                inningsNumber: 1,
+              },
+            },
+            select: {
+              totalRuns: true,
+              oversLimit: true,
+              maxOversPerBowler: true,
+              battingTeamId: true,
+              battingTeam: { select: { name: true } },
+            },
+          });
+        }
+
+        const { effectiveOversLimit: currentOversLimit } =
+          resolveEffectiveInningsLimits({
+            inningsNumber: innings.inningsNumber,
+            oversLimit: innings.oversLimit,
+            maxOversPerBowler: innings.maxOversPerBowler,
+            innings1OversLimit: innings1Context?.oversLimit ?? null,
+            innings1MaxOversPerBowler:
+              innings1Context?.maxOversPerBowler ?? null,
+            matchTotalOvers: innings.match.totalOvers,
+            matchMaxOversPerBowler: innings.match.maxOversPerBowler,
+            playersPerSide: innings.match.playersPerSide,
+          });
+
+        if (currentOversLimit === null || currentOversLimit <= 0) {
+          throw new AppError(
+            409,
+            "Match totalOvers must be set before adjusting innings limits.",
+          );
+        }
+
+        let nextOversLimit = innings.oversLimit;
+        let nextEffectiveOversLimit = currentOversLimit;
+
+        if (oversLimit !== undefined) {
+          if (!Number.isInteger(oversLimit) || oversLimit < 1) {
+            throw new AppError(400, "oversLimit must be a positive integer.");
+          }
+          if (oversLimit > currentOversLimit) {
+            throw new AppError(
+              400,
+              "oversLimit can only be reduced below the current overs limit.",
+            );
+          }
+          if (oversLimit * 6 < innings.totalBalls) {
+            throw new AppError(
+              400,
+              "oversLimit cannot be reduced below overs already started.",
+            );
+          }
+          nextOversLimit = oversLimit;
+          nextEffectiveOversLimit = oversLimit;
+        }
+
+        let nextMaxOversPerBowler = innings.maxOversPerBowler;
+        if (maxOversPerBowler !== undefined) {
+          validateMaxOversPerBowler(
+            maxOversPerBowler,
+            nextEffectiveOversLimit,
+            innings.match.playersPerSide,
+          );
+          nextMaxOversPerBowler = maxOversPerBowler;
+        } else if (oversLimit !== undefined) {
+          nextMaxOversPerBowler = computeDefaultMaxOversPerBowler(
+            nextEffectiveOversLimit,
+            innings.match.playersPerSide,
+          );
+        }
+
+        let nextRevisedTarget = innings.revisedTarget;
+        if (revisedTarget !== undefined) {
+          if (innings.inningsNumber !== 2) {
+            throw new AppError(
+              400,
+              "revisedTarget can only be set on innings 2.",
+            );
+          }
+          if (!Number.isInteger(revisedTarget) || revisedTarget <= innings.totalRuns) {
+            throw new AppError(
+              400,
+              "revisedTarget must exceed the current innings score.",
+            );
+          }
+          nextRevisedTarget = revisedTarget;
+        }
+
+        const shouldCompleteInnings =
+          innings.status === "IN_PROGRESS" &&
+          innings.totalBalls >= nextEffectiveOversLimit * 6;
+
+        const updatedInnings = await tx.innings.update({
+          where: { id },
+          data: {
+            oversLimit: nextOversLimit,
+            maxOversPerBowler: nextMaxOversPerBowler,
+            revisedTarget: nextRevisedTarget,
+            ...(shouldCompleteInnings
+              ? {
+                  status: "COMPLETED",
+                  currentStrikerId: null,
+                  currentNonStrikerId: null,
+                  currentBowlerId: null,
+                }
+              : {}),
+          },
+        });
+
+        if (
+          shouldCompleteInnings &&
+          innings.inningsNumber === 2 &&
+          innings1Context
+        ) {
+          const effectiveTargetRuns =
+            nextRevisedTarget ?? innings1Context.totalRuns + 1;
+
+          const matchResult = computeCricketMatchResult({
+            innings1TotalRuns: innings1Context.totalRuns,
+            innings1BattingTeamName: innings1Context.battingTeam.name,
+            innings1BattingTeamId: innings1Context.battingTeamId,
+            innings2TotalRuns: updatedInnings.totalRuns,
+            innings2Wickets: updatedInnings.wickets,
+            innings2BattingTeamName: innings.battingTeam.name,
+            innings2BattingTeamId: innings.battingTeamId,
+            playersPerSide: innings.match.playersPerSide,
+            targetRuns: effectiveTargetRuns,
+          });
+
+          await tx.match.update({
+            where: { id: innings.matchId },
+            data: {
+              status: "COMPLETED",
+              winnerTeamId: matchResult.winnerTeamId,
+              resultDescription: matchResult.resultDescription,
+            },
+          });
+        }
+
+        const targetRuns =
+          innings.inningsNumber === 2
+            ? (nextRevisedTarget ??
+              (innings1Context ? innings1Context.totalRuns + 1 : null))
+            : null;
+
+        return {
+          updatedInnings: {
+            ...updatedInnings,
+            ...(targetRuns !== null ? { targetRuns } : {}),
+          },
+          matchId: innings.matchId,
+          oldLimits: {
+            oversLimit: innings.oversLimit,
+            maxOversPerBowler: innings.maxOversPerBowler,
+            revisedTarget: innings.revisedTarget,
+          },
+          newLimits: {
+            oversLimit: nextOversLimit,
+            maxOversPerBowler: nextMaxOversPerBowler,
+            revisedTarget: nextRevisedTarget,
+          },
+        };
+      },
+      {
+        isolationLevel: "Serializable",
+      },
+    ),
+  );
+
+  logger.info("Innings limits updated", {
+    inningsId: id,
+    matchId: result.matchId,
+    updatedBy,
+    oldLimits: result.oldLimits,
+    newLimits: result.newLimits,
   });
 
   return result.updatedInnings;

@@ -389,6 +389,9 @@ model Innings {
   totalRuns     Int          @default(0)
   wickets       Int          @default(0)
   totalBalls    Int          @default(0)
+  oversLimit        Int?
+  maxOversPerBowler Int?
+  revisedTarget     Int?
   status        InningsStatus @default(NOT_STARTED)
   createdAt     DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt     DateTime     @updatedAt @db.Timestamptz(3)

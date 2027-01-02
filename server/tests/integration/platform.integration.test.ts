@@ -1703,20 +1703,56 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
   assert.equal(startInnings2Res.status, 200);
   assert.equal(startInnings2Res.json.data.targetRuns, 5);
 
+  // Stage 3E: Revise target on innings 2 to 6 via PATCH /api/innings/:id/limits
+  const reviseTargetRes = await request(
+    "PATCH",
+    `/api/innings/${innings2Id}/limits`,
+    {
+      token: adminToken,
+      body: {
+        revisedTarget: 6,
+        expectedOversLimit: null,
+        expectedMaxOversPerBowler: null,
+        expectedRevisedTarget: null,
+      },
+    },
+  );
+  assert.equal(reviseTargetRes.status, 200);
+  assert.equal(reviseTargetRes.json.data.revisedTarget, 6);
+  assert.equal(reviseTargetRes.json.data.targetRuns, 6);
+
   const matchWithTargetRes = await request(
     "GET",
     `/api/matches/${cricketMatchId}?universityId=${univ.id}`,
   );
   assert.equal(matchWithTargetRes.status, 200);
-  assert.equal(matchWithTargetRes.json.data.targetRuns, 5);
+  assert.equal(matchWithTargetRes.json.data.targetRuns, 6);
 
-  // Chase target via penalty runs (5 >= 5) -> innings 2 & match complete immediately
-  const chaseWinRes = await request("POST", "/api/score-events", {
+  // Chase revised target via two penalty-run events (5 < 6 stays IN_PROGRESS, +1 = 6 >= 6 wins)
+  const firstPenaltyRes = await request("POST", "/api/score-events", {
     token: adminToken,
     body: {
       inningsId: innings2Id,
       runsOffBat: 0,
       extras: 5,
+      extraType: "PENALTY",
+      eventType: "PENALTY_RUNS",
+    },
+  });
+  assert.equal(firstPenaltyRes.status, 201);
+
+  const midChaseMatchRes = await request(
+    "GET",
+    `/api/matches/${cricketMatchId}?universityId=${univ.id}`,
+  );
+  assert.equal(midChaseMatchRes.json.data.status, "LIVE");
+
+  const chaseWinRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: innings2Id,
+      runsOffBat: 0,
+      extras: 1,
       extraType: "PENALTY",
       eventType: "PENALTY_RUNS",
     },

@@ -2,7 +2,11 @@
 import { Prisma, MatchStatus } from "../../generated/prisma/client.js";
 import { prisma } from "../db/prisma.js";
 import { AppError } from "../utils/appError.js";
-import { computeCricketMatchResult } from "./scoreEventService.js";
+import {
+  computeCricketMatchResult,
+  computeDefaultMaxOversPerBowler,
+  validateMaxOversPerBowler,
+} from "./scoreEventService.js";
 
 type CreateMatchInput = {
   tournamentSportId: string;
@@ -36,40 +40,6 @@ type UpdateMatchInput = {
   playersPerSide?: number;
   maxOversPerBowler?: number;
 };
-
-function computeDefaultMaxOversPerBowler(
-  totalOvers: number,
-  playersPerSide: number,
-): number {
-  return Math.max(
-    Math.ceil(totalOvers / 5),
-    Math.ceil(totalOvers / playersPerSide),
-  );
-}
-
-function validateMaxOversPerBowler(
-  maxOversPerBowler: number,
-  totalOvers: number,
-  playersPerSide: number,
-) {
-  if (!Number.isInteger(maxOversPerBowler) || maxOversPerBowler < 1) {
-    throw new AppError(400, "maxOversPerBowler must be a positive integer");
-  }
-
-  if (maxOversPerBowler > totalOvers) {
-    throw new AppError(
-      400,
-      "maxOversPerBowler cannot exceed totalOvers",
-    );
-  }
-
-  if (maxOversPerBowler * playersPerSide < totalOvers) {
-    throw new AppError(
-      400,
-      "maxOversPerBowler * playersPerSide must be at least totalOvers",
-    );
-  }
-}
 
 export async function createMatch(input: CreateMatchInput) {
   const {
@@ -276,11 +246,13 @@ export async function getMatch(id: string, universityId: string) {
   }
 
   const innings1 = match.innings.find((inn) => inn.inningsNumber === 1);
+  const innings2 = match.innings.find((inn) => inn.inningsNumber === 2);
   const targetRuns =
-    innings1 &&
+    innings2?.revisedTarget ??
+    (innings1 &&
     (innings1.status === "COMPLETED" || innings1.status === "DECLARED")
       ? innings1.totalRuns + 1
-      : null;
+      : null);
 
   return {
     ...match,
@@ -346,6 +318,7 @@ export async function updateMatch(
           status: true,
           totalRuns: true,
           wickets: true,
+          revisedTarget: true,
           battingTeamId: true,
           battingTeam: { select: { name: true } },
         },
@@ -366,6 +339,7 @@ export async function updateMatch(
         innings2BattingTeamName: innings2.battingTeam.name,
         innings2BattingTeamId: innings2.battingTeamId,
         playersPerSide: match.playersPerSide,
+        targetRuns: innings2.revisedTarget ?? innings1.totalRuns + 1,
       });
 
       if (
