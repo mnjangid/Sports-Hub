@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import FaqAccordion from "../components/UI/FaqAccordion";
 import { aboutFaqs, aboutProblems, aboutRoles } from "../data/about";
 
-const over = ["1", "4", "0", "2", "W", "6"];
 const heading =
   "text-balance font-display text-[clamp(28px,3.6vw,44px)] font-extrabold leading-[1.1] tracking-tight text-ink";
 

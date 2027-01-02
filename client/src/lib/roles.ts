@@ -101,7 +101,7 @@ export function getPrimaryRole(
 
 export function getPostAuthRedirect(
   user: AuthUser,
-  activeRole: UserRoleName | null,
+  _activeRole: UserRoleName | null,
   fromPath?: string,
 ): string | null {
   const validRoles = getValidRoles(user.roles);

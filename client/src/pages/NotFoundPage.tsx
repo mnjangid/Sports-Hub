@@ -1,5 +1,3 @@
-import { Link } from "react-router-dom";
-
 export  function NotFoundPage() {
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-[960px] flex-col items-center justify-center px-5 py-14 text-center">
