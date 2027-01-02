@@ -8,6 +8,7 @@ import {
   computeCricketMatchResult,
   computeDefaultMaxOversPerBowler,
   resolveEffectiveInningsLimits,
+  summarizeInningsOverHistory,
   validateBowlerEligibilityForInnings,
   validateMaxOversPerBowler,
   validatePlayersInMatchLineupIfConfigured,
@@ -203,6 +204,217 @@ export async function getInnings(id: string, universityId: string) {
   return {
     ...innings,
     targetRuns,
+  };
+}
+
+export async function getInningsScoringState(id: string, universityId: string) {
+  const innings = await prisma.innings.findFirst({
+    where: {
+      id,
+      match: {
+        tournament: {
+          universityId,
+        },
+      },
+    },
+    select: {
+      id: true,
+      matchId: true,
+      inningsNumber: true,
+      battingTeamId: true,
+      bowlingTeamId: true,
+      status: true,
+      totalRuns: true,
+      wickets: true,
+      totalBalls: true,
+      currentStrikerId: true,
+      currentNonStrikerId: true,
+      currentBowlerId: true,
+      oversLimit: true,
+      maxOversPerBowler: true,
+      revisedTarget: true,
+      match: {
+        select: {
+          id: true,
+          status: true,
+          winnerTeamId: true,
+          resultDescription: true,
+          playersPerSide: true,
+          totalOvers: true,
+          maxOversPerBowler: true,
+        },
+      },
+    },
+  });
+
+  if (!innings) {
+    throw new AppError(404, "Innings not found");
+  }
+
+  let innings1Context: {
+    totalRuns: number;
+    status: InningsStatus;
+    oversLimit: number | null;
+    maxOversPerBowler: number | null;
+  } | null = null;
+
+  if (innings.inningsNumber === 2) {
+    innings1Context = await prisma.innings.findUnique({
+      where: {
+        matchId_inningsNumber: {
+          matchId: innings.matchId,
+          inningsNumber: 1,
+        },
+      },
+      select: {
+        totalRuns: true,
+        status: true,
+        oversLimit: true,
+        maxOversPerBowler: true,
+      },
+    });
+  }
+
+  const { effectiveOversLimit, effectiveMaxOversPerBowler } =
+    resolveEffectiveInningsLimits({
+      inningsNumber: innings.inningsNumber,
+      oversLimit: innings.oversLimit,
+      maxOversPerBowler: innings.maxOversPerBowler,
+      innings1OversLimit: innings1Context?.oversLimit ?? null,
+      innings1MaxOversPerBowler: innings1Context?.maxOversPerBowler ?? null,
+      matchTotalOvers: innings.match.totalOvers,
+      matchMaxOversPerBowler: innings.match.maxOversPerBowler,
+      playersPerSide: innings.match.playersPerSide,
+    });
+
+  const targetRuns =
+    innings.inningsNumber === 2
+      ? (innings.revisedTarget ??
+        (innings1Context &&
+        (innings1Context.status === "COMPLETED" ||
+          innings1Context.status === "DECLARED")
+          ? innings1Context.totalRuns + 1
+          : null))
+      : null;
+
+  const activeEvents = await prisma.scoreEvent.findMany({
+    where: {
+      inningsId: id,
+      isUndone: false,
+    },
+    orderBy: { sequenceNumber: "asc" },
+    select: {
+      id: true,
+      sequenceNumber: true,
+      eventType: true,
+      strikerId: true,
+      nonStrikerId: true,
+      bowlerId: true,
+      runsOffBat: true,
+      extras: true,
+      completedRuns: true,
+      extraType: true,
+      isLegalDelivery: true,
+      dismissedPlayerId: true,
+      dismissalType: true,
+      fielderId: true,
+      assistFielderId: true,
+      createdAt: true,
+    },
+  });
+
+  const { oversBowledByBowler, bowlersInOver } = summarizeInningsOverHistory(
+    activeEvents.filter((ev) => ev.eventType === "DELIVERY"),
+  );
+
+  const bowlerOverCounts: Record<string, number> = {};
+  for (const [bId, oversSet] of oversBowledByBowler.entries()) {
+    bowlerOverCounts[bId] = oversSet.size;
+  }
+
+  const currentOverIndex = Math.floor(innings.totalBalls / 6);
+  const previousOverIndex = currentOverIndex - 1;
+  const previousOverBowlerIds =
+    previousOverIndex >= 0
+      ? Array.from(bowlersInOver.get(previousOverIndex) ?? [])
+      : [];
+
+  const eventsByOver = new Map<number, typeof activeEvents>();
+  let legalBallsBefore = 0;
+
+  const dismissedSet = new Set<string>();
+  const retiredHurtSet = new Set<string>();
+
+  for (const ev of activeEvents) {
+    const overIdx = Math.floor(legalBallsBefore / 6);
+    const list = eventsByOver.get(overIdx);
+    if (list) {
+      list.push(ev);
+    } else {
+      eventsByOver.set(overIdx, [ev]);
+    }
+
+    if (ev.isLegalDelivery) {
+      legalBallsBefore += 1;
+    }
+
+    if (ev.eventType === "RETIRED_HURT") {
+      if (ev.dismissedPlayerId) {
+        retiredHurtSet.add(ev.dismissedPlayerId);
+      }
+    } else {
+      if (ev.strikerId) retiredHurtSet.delete(ev.strikerId);
+      if (ev.nonStrikerId) retiredHurtSet.delete(ev.nonStrikerId);
+      if (ev.dismissedPlayerId) {
+        dismissedSet.add(ev.dismissedPlayerId);
+        retiredHurtSet.delete(ev.dismissedPlayerId);
+      }
+    }
+  }
+
+  if (innings.currentStrikerId) retiredHurtSet.delete(innings.currentStrikerId);
+  if (innings.currentNonStrikerId) retiredHurtSet.delete(innings.currentNonStrikerId);
+
+  const currentOverList = eventsByOver.get(currentOverIndex) ?? [];
+  const hasBallInCurrentOver = currentOverList.some(
+    (ev) => ev.eventType === "DELIVERY",
+  );
+  const currentOverEvents =
+    !hasBallInCurrentOver && previousOverIndex >= 0
+      ? (eventsByOver.get(previousOverIndex) ?? [])
+      : currentOverList;
+
+  const lastActiveEventId =
+    activeEvents[activeEvents.length - 1]?.id ?? null;
+
+  return {
+    innings: {
+      id: innings.id,
+      matchId: innings.matchId,
+      inningsNumber: innings.inningsNumber,
+      battingTeamId: innings.battingTeamId,
+      bowlingTeamId: innings.bowlingTeamId,
+      status: innings.status,
+      totalRuns: innings.totalRuns,
+      wickets: innings.wickets,
+      totalBalls: innings.totalBalls,
+      currentStrikerId: innings.currentStrikerId,
+      currentNonStrikerId: innings.currentNonStrikerId,
+      currentBowlerId: innings.currentBowlerId,
+      oversLimit: innings.oversLimit,
+      maxOversPerBowler: innings.maxOversPerBowler,
+      revisedTarget: innings.revisedTarget,
+      effectiveOversLimit,
+      effectiveMaxOversPerBowler,
+      targetRuns,
+    },
+    match: innings.match,
+    lastActiveEventId,
+    currentOverEvents,
+    dismissedPlayerIds: Array.from(dismissedSet),
+    retiredHurtPlayerIds: Array.from(retiredHurtSet),
+    bowlerOverCounts,
+    previousOverBowlerIds,
   };
 }
 

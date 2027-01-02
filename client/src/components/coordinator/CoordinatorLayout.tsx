@@ -2,7 +2,6 @@ import { useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import LogoMark from "../layout/LogoMark";
-import { getValidRoles } from "../../lib/roles";
 import { useAppDispatch, useAppSelector } from "../../store/hooks";
 import { logout } from "../../store/slices/authSlice";
 import WorkspaceSwitch from "../auth/WorkspaceSwitch";
@@ -105,7 +104,6 @@ export default function CoordinatorLayout() {
   const queryClient = useQueryClient();
   const { user } = useAppSelector((state) => state.auth);
 
-  const validRoles = getValidRoles(user?.roles);
   const initials = (user?.fullName ?? "C")
     .split(" ")
     .map((w) => w[0])

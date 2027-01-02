@@ -1815,6 +1815,23 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
   assert.equal(inningsAfterFailure?.currentStrikerId, extraBatterId);
   assert.equal(inningsAfterFailure?.currentNonStrikerId, player2Id);
 
+  // Stage 5B: Verify scoring-state returns legal deliveries in currentOverEvents when totalBalls % 6 > 0
+  const midOverScoringStateRes = await request(
+    "GET",
+    `/api/innings/${cricketInningsId}/scoring-state?universityId=${univ.id}`,
+  );
+  assert.equal(midOverScoringStateRes.status, 200);
+  const midOverState = midOverScoringStateRes.json.data;
+  assert.equal(midOverState.innings.totalBalls, 2);
+  const midOverLegalEvents = midOverState.currentOverEvents.filter(
+    (ev: { extraType?: string | null; eventType: string }) =>
+      ev.eventType !== "PENALTY" &&
+      ev.eventType !== "RETIRED_HURT" &&
+      ev.extraType !== "WIDE" &&
+      ev.extraType !== "NO_BALL",
+  );
+  assert.equal(midOverLegalEvents.length, 2);
+
   // Stage 3C: Max 2 innings, innings 2 rules, target, chase completion, and result lock
   const innings3Res = await request("POST", "/api/innings", {
     token: adminToken,
@@ -1972,6 +1989,20 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
   );
   assert.equal(inningsAfterUndoRes.status, 200);
   assert.equal(inningsAfterUndoRes.json.data._count.scoreEvents, 1);
+
+  // Stage 5A: Guest-accessible GET /api/innings/:id/scoring-state excludes undone events
+  const scoringStateRes = await request(
+    "GET",
+    `/api/innings/${innings2Id}/scoring-state?universityId=${univ.id}`,
+  );
+  assert.equal(scoringStateRes.status, 200);
+  assert.equal(scoringStateRes.json.data.innings.totalRuns, 5);
+  assert.equal(scoringStateRes.json.data.innings.targetRuns, 6);
+  assert.equal(
+    scoringStateRes.json.data.lastActiveEventId,
+    firstPenaltyRes.json.data.scoreEvent.id,
+  );
+  assert.equal(scoringStateRes.json.data.currentOverEvents.length, 1);
 
   const editUndoneRes = await request(
     "PATCH",
