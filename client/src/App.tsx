@@ -8,8 +8,7 @@ import PublicOnlyRoute from "./components/auth/PublicOnlyRoute";
 import RoleRoute from "./components/auth/RoleRoute";
 import HomePage from "./pages/HomePage";
 import LivePage from "./pages/LivePage";
-import LoginPage from "./pages/LoginPage";
-import RegisterPage from "./pages/RegisterPage";
+import AuthPage from "./pages/AuthPage";
 import SelectRolePage from "./pages/SelectRolePage";
 import WorkspacePlaceholderPage from "./pages/WorkspacePlaceholderPage";
 import StudentDashboardPage from "./pages/StudentDashboardPage";
@@ -52,8 +51,8 @@ function Shell() {
         <Route path="/contact" element={<ContactPage />} />
 
         <Route element={<PublicOnlyRoute />}>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/login" element={<AuthPage />} />
+          <Route path="/register" element={<AuthPage />} />
         </Route>
 
         <Route element={<ProtectedRoute />}>
