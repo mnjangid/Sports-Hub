@@ -30,6 +30,7 @@ import AdminDashboardPage from "./pages/admin/AdminDashboardPage";
 import AdminTournamentsPage from "./pages/admin/AdminTournamentsPage";
 import AdminCoordinatorsPage from "./pages/admin/AdminCoordinatorsPage";
 import ContactPage from "./pages/ContactPage.tsx";
+import AdminControlPanelPage from "./pages/admin/AdminControlPanelPage.tsx";
 
 function Shell() {
   useLenis();
@@ -83,6 +84,7 @@ function Shell() {
               <Route index element={<AdminDashboardPage />} />
               <Route path="tournaments" element={<AdminTournamentsPage />} />
               <Route path="coordinators" element={<AdminCoordinatorsPage />} />
+              <Route path="control-panel" element={<AdminControlPanelPage />} />
             </Route>
           </Route>
 
