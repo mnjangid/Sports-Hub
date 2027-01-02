@@ -689,6 +689,7 @@ export async function setMatchPlayingXI(
             const participatedEvent = await tx.scoreEvent.findFirst({
               where: {
                 innings: { matchId },
+                isUndone: false,
                 OR: [
                   { strikerId: { in: removedIds } },
                   { nonStrikerId: { in: removedIds } },

@@ -138,7 +138,7 @@ function validateDeliveryRunConsistency(input: {
   }
 }
 
-function calculateCreditedRuns(input: {
+export function calculateCreditedRuns(input: {
   eventType: ScoreEventType;
   runsOffBat: number;
   extras: number;
@@ -403,6 +403,7 @@ export async function validateBowlerEligibilityForInnings(
     where: {
       inningsId,
       eventType: "DELIVERY",
+      isUndone: false,
     },
     orderBy: { sequenceNumber: "asc" },
     select: {
@@ -987,6 +988,7 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
               where: {
                 inningsId,
                 dismissedPlayerId: incomingBatterId,
+                isUndone: false,
                 eventType: { not: "RETIRED_HURT" },
               },
             });
@@ -1000,7 +1002,7 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
           }
         }
 
-        // 6. Generate the next sequence number.
+        // 6. Generate the next sequence number (including undone events).
 
         const lastEvent = await tx.scoreEvent.aggregate({
           where: { inningsId },
@@ -1008,6 +1010,24 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
         });
 
         const sequenceNumber = (lastEvent._max.sequenceNumber ?? 0) + 1;
+
+        const targetRuns =
+          innings.inningsNumber === 2
+            ? (innings.revisedTarget ??
+              (innings1ForContext ? innings1ForContext.totalRuns + 1 : null))
+            : null;
+
+        const isAllOut = Boolean(
+          dismissedPlayerId && innings.wickets + 1 >= maxWickets,
+        );
+        const overEnded =
+          isLegalDelivery && (innings.totalBalls + 1) % 6 === 0;
+        const nextTotalRuns = innings.totalRuns + creditedRuns;
+        const nextWickets = innings.wickets + (dismissedPlayerId ? 1 : 0);
+        const isTargetReached =
+          targetRuns !== null && nextTotalRuns >= targetRuns;
+        const inningsCompleted =
+          isAllOut || isOversCompleted || isTargetReached;
 
         // 7. Create score event.
 
@@ -1032,26 +1052,12 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
             dismissalType,
             fielderId: eventType === "DELIVERY" ? fielderId : null,
             assistFielderId: eventType === "DELIVERY" ? assistFielderId : null,
+            previousStrikerId: innings.currentStrikerId,
+            previousNonStrikerId: innings.currentNonStrikerId,
+            previousBowlerId: innings.currentBowlerId,
+            completedInnings: inningsCompleted,
           },
         });
-
-        const targetRuns =
-          innings.inningsNumber === 2
-            ? (innings.revisedTarget ??
-              (innings1ForContext ? innings1ForContext.totalRuns + 1 : null))
-            : null;
-
-        const isAllOut = Boolean(
-          dismissedPlayerId && innings.wickets + 1 >= maxWickets,
-        );
-        const overEnded =
-          isLegalDelivery && (innings.totalBalls + 1) % 6 === 0;
-        const nextTotalRuns = innings.totalRuns + creditedRuns;
-        const nextWickets = innings.wickets + (dismissedPlayerId ? 1 : 0);
-        const isTargetReached =
-          targetRuns !== null && nextTotalRuns >= targetRuns;
-        const inningsCompleted =
-          isAllOut || isOversCompleted || isTargetReached;
 
         const nextBattingPair = inningsCompleted
           ? null
@@ -1169,6 +1175,10 @@ export async function updateScoreEvent(
 
         if (!existingEvent) {
           throw new AppError(404, "Score event not found.");
+        }
+
+        if (existingEvent.isUndone) {
+          throw new AppError(409, "Cannot edit an undone score event.");
         }
 
         if (existingEvent.eventType === "RETIRED_HURT") {
@@ -1304,7 +1314,10 @@ export async function updateScoreEvent(
         });
 
         const allScoreEvents = await tx.scoreEvent.findMany({
-          where: { inningsId: existingEvent.inningsId },
+          where: {
+            inningsId: existingEvent.inningsId,
+            isUndone: false,
+          },
         });
 
         const totalRuns = allScoreEvents.reduce(

@@ -660,3 +660,46 @@ export async function updateInningsLimits(
   }
 }
 
+export async function undoLastEvent(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const id = requireValidUuid(req.params.id, "id");
+    const authUser = res.locals.authUser;
+
+    if (!authUser?.userId) {
+      throw new AppError(401, "Authentication required.");
+    }
+
+    const expectedLastEventId = requireValidUuid(
+      req.body?.expectedLastEventId,
+      "expectedLastEventId",
+    );
+
+    const { reason } = req.body ?? {};
+    if (reason !== undefined && typeof reason !== "string") {
+      throw new AppError(400, "reason must be a string.");
+    }
+
+    const result = await inningsService.undoLastScoreEvent(id, authUser.userId, {
+      expectedLastEventId,
+      ...(reason !== undefined && { reason }),
+    });
+
+    broadcastToMatch(result.innings.matchId, {
+      type: "SCORE_UPDATED",
+      matchId: result.innings.matchId,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Last score event undone successfully.",
+      data: result,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+

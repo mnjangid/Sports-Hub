@@ -62,6 +62,16 @@ router.patch(
   inningsController.updateInningsLimits
 );
 
+router.post(
+  "/:id/undo",
+  authMiddleware,
+  requireRole("ADMIN", "COORDINATOR"),
+  requireTournamentSportAccess({
+    resource: "innings",
+  }),
+  inningsController.undoLastEvent
+);
+
 router.patch(
   "/:id",
   authMiddleware,

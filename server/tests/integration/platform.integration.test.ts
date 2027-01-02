@@ -1943,6 +1943,82 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
     "Lions won by 2 wickets",
   );
 
+  // Stage 4A: Undo winning penalty event -> reopens innings 2 & match, stale undo 409, then re-win
+  const winningEventId = chaseWinRes.json.data.scoreEvent.id as string;
+  const undoChaseRes = await request(
+    "POST",
+    `/api/innings/${innings2Id}/undo`,
+    {
+      token: adminToken,
+      body: { expectedLastEventId: winningEventId },
+    },
+  );
+  assert.equal(undoChaseRes.status, 200);
+  assert.equal(undoChaseRes.json.data.innings.status, "IN_PROGRESS");
+  assert.equal(undoChaseRes.json.data.innings.totalRuns, 5);
+  assert.equal(undoChaseRes.json.data.undoneEvent.isUndone, true);
+
+  const reopenedMatchRes = await request(
+    "GET",
+    `/api/matches/${cricketMatchId}?universityId=${univ.id}`,
+  );
+  assert.equal(reopenedMatchRes.json.data.status, "LIVE");
+  assert.equal(reopenedMatchRes.json.data.winnerTeamId, null);
+
+  // Undone event is excluded from GET /api/innings/:id _count.scoreEvents and cannot be edited (409)
+  const inningsAfterUndoRes = await request(
+    "GET",
+    `/api/innings/${innings2Id}?universityId=${univ.id}`,
+  );
+  assert.equal(inningsAfterUndoRes.status, 200);
+  assert.equal(inningsAfterUndoRes.json.data._count.scoreEvents, 1);
+
+  const editUndoneRes = await request(
+    "PATCH",
+    `/api/score-events/${winningEventId}/correct`,
+    {
+      token: adminToken,
+      body: { extras: 2, reason: "Try editing undone event" },
+    },
+  );
+  assert.equal(editUndoneRes.status, 409);
+
+  // Stale undo with same event ID returns 409
+  const staleUndoRes = await request(
+    "POST",
+    `/api/innings/${innings2Id}/undo`,
+    {
+      token: adminToken,
+      body: { expectedLastEventId: winningEventId },
+    },
+  );
+  assert.equal(staleUndoRes.status, 409);
+
+  // Undoing innings 1 after innings 2 started returns 409
+  const undoInnings1Res = await request(
+    "POST",
+    `/api/innings/${cricketInningsId}/undo`,
+    {
+      token: adminToken,
+      body: { expectedLastEventId: caughtBySubRes.json.data.scoreEvent.id },
+    },
+  );
+  assert.equal(undoInnings1Res.status, 409);
+
+  // Re-score winning run (sequence number increments past undone event) -> match completes again
+  const reWinRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: innings2Id,
+      runsOffBat: 0,
+      extras: 1,
+      extraType: "PENALTY",
+      eventType: "PENALTY_RUNS",
+    },
+  });
+  assert.equal(reWinRes.status, 201);
+  assert.equal(reWinRes.json.data.scoreEvent.sequenceNumber, 3);
+
   // Scoring after completion rejected (409)
   const postCompletionScoreRes = await request("POST", "/api/score-events", {
     token: adminToken,

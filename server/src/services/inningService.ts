@@ -4,6 +4,7 @@ import { prisma } from "../db/prisma.js";
 import { AppError } from "../utils/appError.js";
 import logger from "../utils/logger.js";
 import {
+  calculateCreditedRuns,
   computeCricketMatchResult,
   computeDefaultMaxOversPerBowler,
   resolveEffectiveInningsLimits,
@@ -166,7 +167,11 @@ export async function getInnings(id: string, universityId: string) {
         select: { id: true, name: true },
       },
       _count: {
-        select: { scoreEvents: true },
+        select: {
+          scoreEvents: {
+            where: { isUndone: false },
+          },
+        },
       },
     },
   });
@@ -561,6 +566,7 @@ export async function updateBattingPair(
           where: {
             inningsId: id,
             dismissedPlayerId: { in: [strikerId, nonStrikerId] },
+            isUndone: false,
             eventType: { not: "RETIRED_HURT" },
           },
           select: { dismissedPlayerId: true },
@@ -730,6 +736,7 @@ export async function retireHurtBatter(
           where: {
             inningsId: id,
             dismissedPlayerId: replacementBatterId,
+            isUndone: false,
             eventType: { not: "RETIRED_HURT" },
           },
           select: { dismissedPlayerId: true },
@@ -773,6 +780,10 @@ export async function retireHurtBatter(
             isLegalDelivery: false,
             dismissedPlayerId: retiredBatterId,
             dismissalType: null,
+            previousStrikerId: innings.currentStrikerId,
+            previousNonStrikerId: innings.currentNonStrikerId,
+            previousBowlerId: innings.currentBowlerId,
+            completedInnings: false,
           },
         });
 
@@ -1232,4 +1243,264 @@ export async function updateInningsLimits(
   });
 
   return result.updatedInnings;
+}
+
+export interface UndoLastScoreEventInput {
+  expectedLastEventId: string;
+  reason?: string;
+}
+
+export async function undoLastScoreEvent(
+  inningsId: string,
+  undoneBy: string,
+  input: UndoLastScoreEventInput,
+) {
+  const { expectedLastEventId, reason } = input;
+  const trimmedReason =
+    typeof reason === "string" ? reason.trim() : "";
+
+  if (trimmedReason.length > 500) {
+    throw new AppError(400, "Undo reason cannot exceed 500 characters.");
+  }
+
+  const normalizedReason = trimmedReason || "Undo last score event";
+
+  const result = await withSerializationRetry(() =>
+    prisma.$transaction(
+      async (tx) => {
+        const innings = await tx.innings.findUnique({
+          where: { id: inningsId },
+          include: {
+            match: {
+              select: {
+                id: true,
+                status: true,
+              },
+            },
+          },
+        });
+
+        if (!innings) {
+          throw new AppError(404, "Innings not found.");
+        }
+
+        if (
+          innings.match.status === "CANCELLED" ||
+          innings.match.status === "ABANDONED"
+        ) {
+          throw new AppError(
+            409,
+            "Cannot undo events on a cancelled or abandoned match.",
+          );
+        }
+
+        if (innings.status === "NOT_STARTED") {
+          throw new AppError(409, "Innings has not started.");
+        }
+
+        if (innings.status === "DECLARED") {
+          throw new AppError(409, "Cannot undo events on a declared innings.");
+        }
+
+        if (innings.inningsNumber === 1) {
+          const innings2 = await tx.innings.findUnique({
+            where: {
+              matchId_inningsNumber: {
+                matchId: innings.matchId,
+                inningsNumber: 2,
+              },
+            },
+            select: {
+              status: true,
+              revisedTarget: true,
+            },
+          });
+
+          if (
+            innings2 &&
+            (innings2.status !== "NOT_STARTED" ||
+              innings2.revisedTarget !== null)
+          ) {
+            throw new AppError(
+              409,
+              "Cannot undo innings 1 after innings 2 has started or has a revised target.",
+            );
+          }
+        }
+
+        const lastActiveEvent = await tx.scoreEvent.findFirst({
+          where: {
+            inningsId,
+            isUndone: false,
+          },
+          orderBy: { sequenceNumber: "desc" },
+        });
+
+        if (!lastActiveEvent) {
+          throw new AppError(409, "No active score event to undo.");
+        }
+
+        if (lastActiveEvent.id !== expectedLastEventId) {
+          throw new AppError(
+            409,
+            "Last score event has changed. Please refresh and try again.",
+          );
+        }
+
+        if (
+          innings.status === "COMPLETED" &&
+          !lastActiveEvent.completedInnings
+        ) {
+          throw new AppError(
+            409,
+            "Cannot undo because this innings was completed separately from the last event.",
+          );
+        }
+
+        const hasPreSnapshots =
+          lastActiveEvent.previousStrikerId !== null ||
+          lastActiveEvent.previousNonStrikerId !== null ||
+          lastActiveEvent.previousBowlerId !== null ||
+          lastActiveEvent.completedInnings;
+
+        let restoredStrikerId: string | null;
+        let restoredNonStrikerId: string | null;
+        let restoredBowlerId: string | null;
+
+        if (hasPreSnapshots) {
+          restoredStrikerId = lastActiveEvent.previousStrikerId;
+          restoredNonStrikerId = lastActiveEvent.previousNonStrikerId;
+          restoredBowlerId = lastActiveEvent.previousBowlerId;
+        } else if (lastActiveEvent.eventType === "DELIVERY") {
+          restoredStrikerId = lastActiveEvent.strikerId;
+          restoredNonStrikerId = lastActiveEvent.nonStrikerId;
+          restoredBowlerId = lastActiveEvent.bowlerId;
+        } else if (
+          lastActiveEvent.eventType === "PENALTY_RUNS" &&
+          innings.currentStrikerId === null &&
+          innings.currentNonStrikerId === null &&
+          innings.currentBowlerId === null
+        ) {
+          restoredStrikerId = null;
+          restoredNonStrikerId = null;
+          restoredBowlerId = null;
+        } else {
+          throw new AppError(
+            409,
+            "Cannot undo this legacy event because it lacks previous batting and bowling state snapshots.",
+          );
+        }
+
+        const undoneEvent = await tx.scoreEvent.update({
+          where: { id: lastActiveEvent.id },
+          data: {
+            isUndone: true,
+            undoneAt: new Date(),
+            undoneBy,
+          },
+        });
+
+        const revision = await tx.scoreEventRevision.create({
+          data: {
+            scoreEventId: lastActiveEvent.id,
+            editedBy: undoneBy,
+            previousValues: {
+              isUndone: false,
+              runsOffBat: lastActiveEvent.runsOffBat,
+              extras: lastActiveEvent.extras,
+            },
+            newValues: {
+              isUndone: true,
+            },
+            reason: normalizedReason,
+          },
+        });
+
+        const activeEvents = await tx.scoreEvent.findMany({
+          where: {
+            inningsId,
+            isUndone: false,
+          },
+          select: {
+            eventType: true,
+            runsOffBat: true,
+            extras: true,
+            isLegalDelivery: true,
+            dismissedPlayerId: true,
+          },
+        });
+
+        let totalRuns = 0;
+        let wickets = 0;
+        let totalBalls = 0;
+
+        for (const ev of activeEvents) {
+          totalRuns += calculateCreditedRuns({
+            eventType: ev.eventType,
+            runsOffBat: ev.runsOffBat,
+            extras: ev.extras,
+          });
+          if (ev.dismissedPlayerId && ev.eventType !== "RETIRED_HURT") {
+            wickets += 1;
+          }
+          if (ev.isLegalDelivery) {
+            totalBalls += 1;
+          }
+        }
+
+        const updatedInnings = await tx.innings.update({
+          where: { id: inningsId },
+          data: {
+            totalRuns,
+            wickets,
+            totalBalls,
+            status: "IN_PROGRESS",
+            currentStrikerId: restoredStrikerId,
+            currentNonStrikerId: restoredNonStrikerId,
+            currentBowlerId: restoredBowlerId,
+          },
+        });
+
+        let reopenedMatch = false;
+        if (innings.inningsNumber === 2 && lastActiveEvent.completedInnings) {
+          await tx.match.update({
+            where: { id: innings.matchId },
+            data: {
+              status: "LIVE",
+              winnerTeamId: null,
+              resultDescription: null,
+            },
+          });
+          reopenedMatch = true;
+        }
+
+        return {
+          updatedInnings,
+          undoneEvent,
+          revision,
+          matchId: innings.matchId,
+          reopenedMatch,
+        };
+      },
+      {
+        isolationLevel: "Serializable",
+      },
+    ),
+  );
+
+  logger.info("Last score event undone", {
+    inningsId,
+    matchId: result.matchId,
+    undoneBy,
+    scoreEventId: result.undoneEvent.id,
+    sequenceNumber: result.undoneEvent.sequenceNumber,
+    reopenedMatch: result.reopenedMatch,
+    reason: normalizedReason,
+  });
+
+  return {
+    innings: result.updatedInnings,
+    undoneEvent: result.undoneEvent,
+    revision: result.revision,
+  };
 }

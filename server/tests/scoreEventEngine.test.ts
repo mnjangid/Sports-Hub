@@ -1309,3 +1309,32 @@ test("26. Fielder rules for CAUGHT, STUMPED, RUN_OUT, and non-fielder events", a
     (err: unknown) => err instanceof AppError && err.statusCode === 400,
   );
 });
+
+test("27. updateScoreEvent rejects editing an undone score event with 409", async () => {
+  const originalTx = prisma.$transaction;
+  restorers.push(() => {
+    prisma.$transaction = originalTx;
+  });
+
+  prisma.$transaction = (async (fn: (tx: unknown) => Promise<unknown>) => {
+    const tx = {
+      scoreEvent: {
+        findUnique: async () => ({
+          id: "evt-undone",
+          inningsId: INNINGS_ID,
+          eventType: "DELIVERY",
+          isUndone: true,
+          runsOffBat: 1,
+          extras: 0,
+          completedRuns: 1,
+        }),
+      },
+    };
+    return fn(tx);
+  }) as unknown as typeof prisma.$transaction;
+
+  await assert.rejects(
+    () => updateScoreEvent("evt-undone", "editor-1", { runsOffBat: 2, reason: "Edit undone" }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 409,
+  );
+});
