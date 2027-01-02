@@ -11,9 +11,12 @@ import {
   fetchMyAssignments,
   fetchSquad,
   getCoordinatorApiError,
+  retireHurtBatter,
   setMatchPlayingXI,
+  undoLastScoreEvent,
   updateBattingPair,
   updateBowler,
+  updateInningsLimits,
   updateInningsStatus,
   updateMatch,
 } from "../../services/coordinatorService";
@@ -22,7 +25,24 @@ import PremiumSelect from "../../components/UI/PremiumSelect";
 import type { PlayingXIPlayer, ScoringEventItem } from "../../types/dashboard";
 
 type DeliveryExtraMode = "NORMAL" | "WIDE" | "NO_BALL" | "BYE" | "LEG_BYE";
-type ActivePadPanel = "WIDE" | "NO_BALL" | "BYE" | "LEG_BYE" | "PENALTY" | "WICKET" | null;
+type ActivePadPanel =
+  | "WIDE"
+  | "NO_BALL"
+  | "BYE"
+  | "LEG_BYE"
+  | "PENALTY"
+  | "WICKET"
+  | null;
+type ActiveControlPanel =
+  | "SWAP_PAIR"
+  | "RETIRED_HURT"
+  | "REPLACE_BOWLER"
+  | "LIMITS"
+  | "UNDO"
+  | "END_INNINGS"
+  | "ABANDON"
+  | null;
+
 type DismissalType =
   | "BOWLED"
   | "CAUGHT"
@@ -95,6 +115,20 @@ function formatOverEventChip(ev: ScoringEventItem): {
   };
 }
 
+function describeScoreEvent(ev: ScoringEventItem | undefined): string {
+  if (!ev) return "Last recorded event";
+  const chip = formatOverEventChip(ev).label;
+  if (ev.eventType === "PENALTY_RUNS") return `${chip} (Penalty runs)`;
+  if (ev.eventType === "RETIRED_HURT") return "Retired hurt";
+  if (ev.dismissedPlayerId) {
+    return `${chip} (${ev.dismissalType?.replaceAll("_", " ") ?? "Wicket"})`;
+  }
+  if (ev.extraType) {
+    return `${chip} (${ev.extraType.replaceAll("_", " ")})`;
+  }
+  return `${ev.runsOffBat} run${ev.runsOffBat === 1 ? "" : "s"}`;
+}
+
 export default function CoordinatorLiveScoringPage() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -131,6 +165,18 @@ export default function CoordinatorLiveScoringPage() {
   const [assistFielderId, setAssistFielderId] = useState("");
   const [wicketCompletedRuns, setWicketCompletedRuns] = useState(0);
   const [wicketNoBallBatRuns, setWicketNoBallBatRuns] = useState(0);
+
+  // Stage 5D controls sheet state
+  const [controlPanel, setControlPanel] = useState<ActiveControlPanel>(null);
+  const [swapStrikerId, setSwapStrikerId] = useState("");
+  const [swapNonStrikerId, setSwapNonStrikerId] = useState("");
+  const [retiringBatterId, setRetiringBatterId] = useState("");
+  const [replacementBatterId, setReplacementBatterId] = useState("");
+  const [replaceBowlerId, setReplaceBowlerId] = useState("");
+  const [limitOvers, setLimitOvers] = useState("");
+  const [limitMaxBowler, setLimitMaxBowler] = useState("");
+  const [limitRevisedTarget, setLimitRevisedTarget] = useState("");
+  const [undoReason, setUndoReason] = useState("");
 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -184,7 +230,7 @@ export default function CoordinatorLiveScoringPage() {
     queryKey: ["scoring-state", current?.id, universityId],
     queryFn: () => fetchInningsScoringState(current!.id, universityId),
     enabled: Boolean(
-      universityId && current?.id && current.status === "IN_PROGRESS",
+      universityId && current?.id && current.status !== "NOT_STARTED",
     ),
   });
 
@@ -243,6 +289,7 @@ export default function CoordinatorLiveScoringPage() {
     setNonStrikerId("");
     setBowlerId("");
     setActivePanel(null);
+    setControlPanel(null);
     setError(null);
     setNotice(null);
   }, [matchId, current?.id]);
@@ -355,43 +402,46 @@ export default function CoordinatorLiveScoringPage() {
 
   const battingPairMutation = useMutation({
     retry: false,
-    mutationFn: async () => {
+    mutationFn: async (pair?: { striker: string; nonStriker: string }) => {
       const state = scoringStateQuery.data;
       if (!current || !state) throw new Error("Scoring state unavailable.");
       return updateBattingPair(current.id, {
-        strikerId,
-        nonStrikerId,
+        strikerId: pair ? pair.striker : strikerId,
+        nonStrikerId: pair ? pair.nonStriker : nonStrikerId,
         expectedStrikerId: state.innings.currentStrikerId,
         expectedNonStrikerId: state.innings.currentNonStrikerId,
       });
     },
     onSuccess: () => {
       setError(null);
-      setNotice("Batting pair saved.");
+      setNotice("Batting pair updated.");
       setStrikerId("");
       setNonStrikerId("");
+      setControlPanel(null);
       refreshAll();
     },
-    onError: (err) => handleError(err, "Unable to save batting pair."),
+    onError: (err) => handleError(err, "Unable to update batting pair."),
   });
 
   const bowlerMutation = useMutation({
     retry: false,
-    mutationFn: async () => {
+    mutationFn: async (nextBowlerId?: string) => {
       const state = scoringStateQuery.data;
       if (!current || !state) throw new Error("Scoring state unavailable.");
       return updateBowler(current.id, {
-        bowlerId,
+        bowlerId: nextBowlerId ?? bowlerId,
         expectedBowlerId: state.innings.currentBowlerId,
       });
     },
     onSuccess: () => {
       setError(null);
-      setNotice("Bowler saved.");
+      setNotice("Bowler updated.");
       setBowlerId("");
+      setReplaceBowlerId("");
+      setControlPanel(null);
       refreshAll();
     },
-    onError: (err) => handleError(err, "Unable to save bowler."),
+    onError: (err) => handleError(err, "Unable to update bowler."),
   });
 
   const scoreMutation = useMutation({
@@ -414,13 +464,122 @@ export default function CoordinatorLiveScoringPage() {
     onError: (err) => handleError(err, "Unable to record score event."),
   });
 
+  const retireHurtMutation = useMutation({
+    retry: false,
+    mutationFn: async () => {
+      const state = scoringStateQuery.data;
+      if (!current || !state) throw new Error("Scoring state unavailable.");
+      return retireHurtBatter(current.id, {
+        retiredBatterId: retiringBatterId,
+        replacementBatterId,
+        expectedStrikerId: state.innings.currentStrikerId,
+        expectedNonStrikerId: state.innings.currentNonStrikerId,
+      });
+    },
+    onSuccess: () => {
+      setError(null);
+      setNotice("Batter retired hurt and replaced.");
+      setControlPanel(null);
+      setRetiringBatterId("");
+      setReplacementBatterId("");
+      refreshAll();
+    },
+    onError: (err) => handleError(err, "Unable to record retired hurt."),
+  });
+
+  const limitsMutation = useMutation({
+    retry: false,
+    mutationFn: async () => {
+      const state = scoringStateQuery.data;
+      if (!current || !state) throw new Error("Scoring state unavailable.");
+      return updateInningsLimits(current.id, {
+        ...(limitOvers.trim() ? { oversLimit: Number(limitOvers) } : {}),
+        ...(limitMaxBowler.trim()
+          ? { maxOversPerBowler: Number(limitMaxBowler) }
+          : {}),
+        ...(state.innings.inningsNumber === 2 && limitRevisedTarget.trim()
+          ? { revisedTarget: Number(limitRevisedTarget) }
+          : {}),
+        expectedOversLimit: state.innings.oversLimit,
+        expectedMaxOversPerBowler: state.innings.maxOversPerBowler,
+        expectedRevisedTarget: state.innings.revisedTarget,
+      });
+    },
+    onSuccess: () => {
+      setError(null);
+      setNotice("Innings limits updated.");
+      setControlPanel(null);
+      refreshAll();
+    },
+    onError: (err) => handleError(err, "Unable to update innings limits."),
+  });
+
+  const undoMutation = useMutation({
+    retry: false,
+    mutationFn: async () => {
+      const state = scoringStateQuery.data;
+      if (!current || !state?.lastActiveEventId) {
+        throw new Error("No active event to undo.");
+      }
+      return undoLastScoreEvent(current.id, {
+        expectedLastEventId: state.lastActiveEventId,
+        ...(undoReason.trim() ? { reason: undoReason.trim() } : {}),
+      });
+    },
+    onSuccess: () => {
+      setError(null);
+      setNotice("Last event undone.");
+      setControlPanel(null);
+      setUndoReason("");
+      refreshAll();
+    },
+    onError: (err) => handleError(err, "Unable to undo last event."),
+  });
+
+  const endInnings1Mutation = useMutation({
+    retry: false,
+    mutationFn: async () => {
+      if (!current || current.inningsNumber !== 1) {
+        throw new Error("Only innings 1 can be ended manually.");
+      }
+      return updateInningsStatus(current.id, "COMPLETED");
+    },
+    onSuccess: () => {
+      setError(null);
+      setNotice("Innings 1 ended.");
+      setControlPanel(null);
+      refreshAll();
+    },
+    onError: (err) => handleError(err, "Unable to end innings 1."),
+  });
+
+  const abandonMatchMutation = useMutation({
+    retry: false,
+    mutationFn: async () => {
+      if (!match) throw new Error("Select a match first.");
+      return updateMatch(match.id, { status: "ABANDONED" });
+    },
+    onSuccess: () => {
+      setError(null);
+      setNotice("Match abandoned.");
+      setControlPanel(null);
+      refreshAll();
+    },
+    onError: (err) => handleError(err, "Unable to abandon match."),
+  });
+
   const isSaving =
     setupMutation.isPending ||
     saveXiMutation.isPending ||
     startInningsMutation.isPending ||
     battingPairMutation.isPending ||
     bowlerMutation.isPending ||
-    scoreMutation.isPending;
+    scoreMutation.isPending ||
+    retireHurtMutation.isPending ||
+    limitsMutation.isPending ||
+    undoMutation.isPending ||
+    endInnings1Mutation.isPending ||
+    abandonMatchMutation.isPending;
 
   const teamName = (id?: string | null) =>
     id === match?.teamAId
@@ -447,6 +606,7 @@ export default function CoordinatorLiveScoringPage() {
   const canStartInnings1 =
     Boolean(match) &&
     match?.status !== "COMPLETED" &&
+    match?.status !== "ABANDONED" &&
     setupComplete &&
     bothXIsReady &&
     (innings.length === 0 ||
@@ -544,6 +704,7 @@ export default function CoordinatorLiveScoringPage() {
   };
 
   const openPanel = (panel: ActivePadPanel) => {
+    setControlPanel(null);
     if (activePanel === panel) {
       setActivePanel(null);
       return;
@@ -566,6 +727,48 @@ export default function CoordinatorLiveScoringPage() {
       setAssistFielderId("");
       setWicketCompletedRuns(0);
       setWicketNoBallBatRuns(0);
+    }
+  };
+
+  const openControlPanel = (panel: ActiveControlPanel) => {
+    setActivePanel(null);
+    if (controlPanel === panel) {
+      setControlPanel(null);
+      return;
+    }
+    setControlPanel(panel);
+    if (panel === "SWAP_PAIR" && scoringState) {
+      setSwapStrikerId(scoringState.innings.currentStrikerId ?? "");
+      setSwapNonStrikerId(scoringState.innings.currentNonStrikerId ?? "");
+    } else if (panel === "RETIRED_HURT" && scoringState) {
+      setRetiringBatterId(scoringState.innings.currentStrikerId ?? "");
+      setReplacementBatterId("");
+    } else if (panel === "REPLACE_BOWLER") {
+      setReplaceBowlerId("");
+    } else if (panel === "LIMITS" && scoringState) {
+      setLimitOvers(
+        String(
+          scoringState.innings.oversLimit ??
+            scoringState.innings.effectiveOversLimit ??
+            "",
+        ),
+      );
+      setLimitMaxBowler(
+        String(
+          scoringState.innings.maxOversPerBowler ??
+            scoringState.innings.effectiveMaxOversPerBowler ??
+            "",
+        ),
+      );
+      setLimitRevisedTarget(
+        scoringState.innings.revisedTarget !== null
+          ? String(scoringState.innings.revisedTarget)
+          : scoringState.innings.targetRuns !== null
+            ? String(scoringState.innings.targetRuns)
+            : "",
+      );
+    } else if (panel === "UNDO") {
+      setUndoReason("");
     }
   };
 
@@ -649,6 +852,7 @@ export default function CoordinatorLiveScoringPage() {
     }));
   }, [dismissalType, bowlingXIPlayers, bowlingSquadPlayers, scoringState]);
 
+  // Retired-hurt batters MUST be selectable again; dismissed batters must not.
   const incomingBatterOptions = useMemo(() => {
     if (!scoringState) return [];
     return battingXIPlayers
@@ -656,11 +860,32 @@ export default function CoordinatorLiveScoringPage() {
         (p) =>
           p.id !== scoringState.innings.currentStrikerId &&
           p.id !== scoringState.innings.currentNonStrikerId &&
-          !scoringState.dismissedPlayerIds.includes(p.id) &&
-          !scoringState.retiredHurtPlayerIds.includes(p.id),
+          !scoringState.dismissedPlayerIds.includes(p.id),
       )
-      .map((p) => ({ value: p.id, label: p.fullName }));
+      .map((p) => ({
+        value: p.id,
+        label: scoringState.retiredHurtPlayerIds.includes(p.id)
+          ? `${p.fullName} (Retired hurt)`
+          : p.fullName,
+      }));
   }, [battingXIPlayers, scoringState]);
+
+  const eligibleBattingPairPlayers = useMemo(() => {
+    if (!scoringState) return [];
+    return battingXIPlayers.filter(
+      (p) => !scoringState.dismissedPlayerIds.includes(p.id),
+    );
+  }, [battingXIPlayers, scoringState]);
+
+  const lastActiveEvent = useMemo(() => {
+    if (!scoringState?.lastActiveEventId) return undefined;
+    return (
+      scoringState.currentOverEvents.find(
+        (e) => e.id === scoringState.lastActiveEventId,
+      ) ??
+      scoringState.currentOverEvents[scoringState.currentOverEvents.length - 1]
+    );
+  }, [scoringState]);
 
   const canConfirmWicket =
     Boolean(scoringState) &&
@@ -674,8 +899,7 @@ export default function CoordinatorLiveScoringPage() {
 
   const submitWicket = () => {
     if (!scoringState || !canConfirmWicket) return;
-    const extraType =
-      wicketDelivery === "NORMAL" ? null : wicketDelivery;
+    const extraType = wicketDelivery === "NORMAL" ? null : wicketDelivery;
     const penalty =
       wicketDelivery === "WIDE" || wicketDelivery === "NO_BALL" ? 1 : 0;
 
@@ -717,6 +941,78 @@ export default function CoordinatorLiveScoringPage() {
         : {}),
     });
   };
+
+  const renderUndoConfirmation = () => (
+    <div className="rounded-2xl border border-live/25 bg-[#FFF5F4] p-4 text-left">
+      <p className="font-display text-base font-extrabold text-ink">
+        Confirm undo last event
+      </p>
+      <p className="mt-1 text-sm font-semibold text-secondary">
+        Last event: <span className="text-ink">{describeScoreEvent(lastActiveEvent)}</span>
+      </p>
+      <div className="mt-3">
+        <label htmlFor="undo-reason" className="label">
+          Reason (optional)
+        </label>
+        <input
+          id="undo-reason"
+          type="text"
+          disabled={isSaving}
+          placeholder="Scoring correction"
+          value={undoReason}
+          onChange={(e) => setUndoReason(e.target.value)}
+          className="input w-full"
+        />
+      </div>
+      <div className="mt-4 flex flex-wrap gap-3">
+        <button
+          type="button"
+          disabled={isSaving || !scoringState?.lastActiveEventId}
+          onClick={() => undoMutation.mutate()}
+          className="min-h-[44px] rounded-full bg-live px-6 py-2 text-sm font-extrabold text-white disabled:opacity-50"
+        >
+          {undoMutation.isPending ? "Undoing…" : "Confirm undo"}
+        </button>
+        <button
+          type="button"
+          disabled={isSaving}
+          onClick={() => setControlPanel(null)}
+          className="min-h-[44px] rounded-full border border-line bg-white px-5 py-2 text-sm font-extrabold text-ink"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+
+  const renderAbandonConfirmation = () => (
+    <div className="rounded-2xl border border-live/25 bg-[#FFF5F4] p-4 text-left">
+      <p className="font-display text-base font-extrabold text-ink">
+        Abandon match?
+      </p>
+      <p className="mt-1 text-sm text-secondary">
+        This will mark the match as ABANDONED and cannot be undone.
+      </p>
+      <div className="mt-4 flex flex-wrap gap-3">
+        <button
+          type="button"
+          disabled={isSaving}
+          onClick={() => abandonMatchMutation.mutate()}
+          className="min-h-[44px] rounded-full bg-live px-6 py-2 text-sm font-extrabold text-white disabled:opacity-50"
+        >
+          {abandonMatchMutation.isPending ? "Abandoning…" : "Confirm abandon"}
+        </button>
+        <button
+          type="button"
+          disabled={isSaving}
+          onClick={() => setControlPanel(null)}
+          className="min-h-[44px] rounded-full border border-line bg-white px-5 py-2 text-sm font-extrabold text-ink"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
 
   return (
     <div className="space-y-6">
@@ -766,252 +1062,275 @@ export default function CoordinatorLiveScoringPage() {
         />
       </div>
 
-      {match && !inningsStarted && match.status !== "COMPLETED" && (
-        <section className="max-w-[760px] space-y-6">
-          <div className="rounded-2xl border border-line bg-white p-6 max-md:p-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-display text-xl font-extrabold text-ink">
-                1. Match setup &amp; toss
-              </h2>
-              {setupComplete && (
-                <span className="rounded-full bg-soft px-3 py-1 text-xs font-extrabold text-primary">
-                  Saved
-                </span>
-              )}
-            </div>
-
-            <p className="label mt-5">Who won the toss?</p>
-            <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-              {[match.teamA, match.teamB].map((team) => (
-                <button
-                  key={team?.id}
-                  type="button"
-                  disabled={isSaving}
-                  onClick={() => setTossWinnerId(team?.id ?? "")}
-                  className={`min-h-[48px] rounded-xl border px-4 py-3 font-extrabold transition disabled:opacity-50 ${
-                    tossWinnerId === team?.id
-                      ? "border-primary bg-soft text-primary"
-                      : "border-line text-ink hover:border-primary/50"
-                  }`}
-                >
-                  {team?.name}
-                </button>
-              ))}
-            </div>
-
-            <p className="label mt-5">Toss winner chose to</p>
-            <div className="grid grid-cols-2 gap-3">
-              {(["BAT", "BOWL"] as const).map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  disabled={isSaving}
-                  onClick={() => setDecision(item)}
-                  className={`min-h-[48px] rounded-xl border px-4 py-3 font-extrabold transition disabled:opacity-50 ${
-                    decision === item
-                      ? "border-primary bg-soft text-primary"
-                      : "border-line text-ink hover:border-primary/50"
-                  }`}
-                >
-                  {item === "BAT" ? "Bat first" : "Bowl first"}
-                </button>
-              ))}
-            </div>
-
-            <div className="mt-5 grid grid-cols-3 gap-4 max-md:grid-cols-1">
-              <div>
-                <label htmlFor="overs" className="label">
-                  Total overs
-                </label>
-                <input
-                  id="overs"
-                  type="number"
-                  min={1}
-                  max={50}
-                  disabled={isSaving}
-                  value={totalOvers}
-                  onChange={(e) => setTotalOvers(e.target.value)}
-                  className="input w-full"
-                />
+      {match &&
+        !inningsStarted &&
+        match.status !== "COMPLETED" &&
+        match.status !== "ABANDONED" && (
+          <section className="max-w-[760px] space-y-6">
+            <div className="rounded-2xl border border-line bg-white p-6 max-md:p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-xl font-extrabold text-ink">
+                  1. Match setup &amp; toss
+                </h2>
+                {setupComplete && (
+                  <span className="rounded-full bg-soft px-3 py-1 text-xs font-extrabold text-primary">
+                    Saved
+                  </span>
+                )}
               </div>
-              <div>
-                <label htmlFor="players-per-side" className="label">
-                  Players per side (2–11)
-                </label>
-                <input
-                  id="players-per-side"
-                  type="number"
-                  min={2}
-                  max={11}
-                  disabled={isSaving}
-                  value={playersPerSide}
-                  onChange={(e) => setPlayersPerSide(e.target.value)}
-                  className="input w-full"
-                />
-              </div>
-              <div>
-                <label htmlFor="max-bowler-overs" className="label">
-                  Max overs / bowler
-                </label>
-                <input
-                  id="max-bowler-overs"
-                  type="number"
-                  min={1}
-                  max={50}
-                  disabled={isSaving}
-                  placeholder={computedOversHint ? `Auto (${computedOversHint})` : "Auto"}
-                  value={maxOversPerBowler}
-                  onChange={(e) => setMaxOversPerBowler(e.target.value)}
-                  className="input w-full"
-                />
-              </div>
-            </div>
 
-            <button
-              type="button"
-              disabled={
-                isSaving ||
-                !tossWinnerId ||
-                !(Number(totalOvers) >= 1) ||
-                Number(playersPerSide) < 2 ||
-                Number(playersPerSide) > 11
-              }
-              onClick={() => setupMutation.mutate()}
-              className="mt-5 min-h-[44px] rounded-full bg-primary px-6 py-2.5 text-sm font-extrabold text-white transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {setupMutation.isPending ? "Saving…" : "Save match setup"}
-            </button>
-          </div>
-
-          <div className="rounded-2xl border border-line bg-white p-6 max-md:p-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-display text-xl font-extrabold text-ink">
-                2. Playing XIs ({serverPlayersPerSide} players each)
-              </h2>
-              {bothXIsReady && (
-                <span className="rounded-full bg-soft px-3 py-1 text-xs font-extrabold text-primary">
-                  Ready
-                </span>
-              )}
-            </div>
-            <p className="mt-1 text-xs font-semibold text-secondary">
-              Save match setup first if you changed players per side.
-            </p>
-
-            <div className="mt-5 grid grid-cols-2 gap-5 max-md:grid-cols-1">
-              {[
-                {
-                  teamId: match.teamAId,
-                  name: match.teamA?.name ?? "Team A",
-                  squad: teamASquadQuery.data ?? [],
-                  selectedIds: teamAXiIds,
-                  setSelectedIds: setTeamAXiIds,
-                  savedCount: xiTeamACount,
-                },
-                {
-                  teamId: match.teamBId,
-                  name: match.teamB?.name ?? "Team B",
-                  squad: teamBSquadQuery.data ?? [],
-                  selectedIds: teamBXiIds,
-                  setSelectedIds: setTeamBXiIds,
-                  savedCount: xiTeamBCount,
-                },
-              ].map((team) => (
-                <div
-                  key={team.teamId}
-                  className="rounded-xl border border-line p-4"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="font-display text-base font-extrabold text-ink">
-                      {team.name}
-                    </h3>
-                    <span className="text-xs font-bold text-secondary">
-                      {team.selectedIds.length}/{serverPlayersPerSide} selected
-                      {team.savedCount === serverPlayersPerSide ? " · Saved" : ""}
-                    </span>
-                  </div>
-
-                  <div className="mt-3 max-h-60 space-y-2 overflow-y-auto pr-1">
-                    {team.squad.length === 0 ? (
-                      <p className="text-xs text-secondary">
-                        No active squad players found.
-                      </p>
-                    ) : (
-                      team.squad.map((member) => {
-                        const checked = team.selectedIds.includes(member.user.id);
-                        const atLimit =
-                          !checked &&
-                          team.selectedIds.length >= serverPlayersPerSide;
-                        return (
-                          <button
-                            key={member.user.id}
-                            type="button"
-                            disabled={isSaving || atLimit}
-                            onClick={() =>
-                              toggleXiPlayer(
-                                team.selectedIds,
-                                team.setSelectedIds,
-                                member.user.id,
-                              )
-                            }
-                            className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-sm font-semibold transition disabled:opacity-45 ${
-                              checked
-                                ? "border-primary bg-soft text-primary"
-                                : "border-line text-ink hover:border-primary/40"
-                            }`}
-                          >
-                            <span>{member.user.fullName}</span>
-                            <span className="text-xs">
-                              {checked ? "Selected" : "Select"}
-                            </span>
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-
+              <p className="label mt-5">Who won the toss?</p>
+              <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
+                {[match.teamA, match.teamB].map((team) => (
                   <button
+                    key={team?.id}
                     type="button"
-                    disabled={
-                      isSaving || team.selectedIds.length !== serverPlayersPerSide
-                    }
-                    onClick={() =>
-                      saveXiMutation.mutate({
-                        teamId: team.teamId,
-                        playerIds: team.selectedIds,
-                      })
-                    }
-                    className="mt-3 min-h-[40px] w-full rounded-full border border-primary bg-white px-4 py-2 text-xs font-extrabold text-primary transition hover:bg-soft disabled:cursor-not-allowed disabled:opacity-50"
+                    disabled={isSaving}
+                    onClick={() => setTossWinnerId(team?.id ?? "")}
+                    className={`min-h-[48px] rounded-xl border px-4 py-3 font-extrabold transition disabled:opacity-50 ${
+                      tossWinnerId === team?.id
+                        ? "border-primary bg-soft text-primary"
+                        : "border-line text-ink hover:border-primary/50"
+                    }`}
                   >
-                    {saveXiMutation.isPending ? "Saving…" : `Save ${team.name} XI`}
+                    {team?.name}
                   </button>
-                </div>
-              ))}
-            </div>
-          </div>
+                ))}
+              </div>
 
-          <div className="rounded-2xl border border-line bg-white p-6 max-md:p-4">
-            <h2 className="font-display text-xl font-extrabold text-ink">
-              3. Start match &amp; innings 1
-            </h2>
-            <p className="mt-1 text-sm text-secondary">
-              {canStartInnings1
-                ? "Toss, overs, and both playing XIs are ready."
-                : "Complete match setup and both playing XIs to start."}
-            </p>
-            <button
-              type="button"
-              disabled={isSaving || !canStartInnings1}
-              onClick={() => startInningsMutation.mutate(1)}
-              className="mt-4 min-h-[48px] rounded-full bg-live px-7 py-3 font-extrabold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {startInningsMutation.isPending
-                ? "Starting…"
-                : "● Start match & innings 1"}
-            </button>
-          </div>
-        </section>
-      )}
+              <p className="label mt-5">Toss winner chose to</p>
+              <div className="grid grid-cols-2 gap-3">
+                {(["BAT", "BOWL"] as const).map((item) => (
+                  <button
+                    key={item}
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => setDecision(item)}
+                    className={`min-h-[48px] rounded-xl border px-4 py-3 font-extrabold transition disabled:opacity-50 ${
+                      decision === item
+                        ? "border-primary bg-soft text-primary"
+                        : "border-line text-ink hover:border-primary/50"
+                    }`}
+                  >
+                    {item === "BAT" ? "Bat first" : "Bowl first"}
+                  </button>
+                ))}
+              </div>
+
+              <div className="mt-5 grid grid-cols-3 gap-4 max-md:grid-cols-1">
+                <div>
+                  <label htmlFor="overs" className="label">
+                    Total overs
+                  </label>
+                  <input
+                    id="overs"
+                    type="number"
+                    min={1}
+                    max={50}
+                    disabled={isSaving}
+                    value={totalOvers}
+                    onChange={(e) => setTotalOvers(e.target.value)}
+                    className="input w-full"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="players-per-side" className="label">
+                    Players per side (2–11)
+                  </label>
+                  <input
+                    id="players-per-side"
+                    type="number"
+                    min={2}
+                    max={11}
+                    disabled={isSaving}
+                    value={playersPerSide}
+                    onChange={(e) => setPlayersPerSide(e.target.value)}
+                    className="input w-full"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="max-bowler-overs" className="label">
+                    Max overs / bowler
+                  </label>
+                  <input
+                    id="max-bowler-overs"
+                    type="number"
+                    min={1}
+                    max={50}
+                    disabled={isSaving}
+                    placeholder={
+                      computedOversHint ? `Auto (${computedOversHint})` : "Auto"
+                    }
+                    value={maxOversPerBowler}
+                    onChange={(e) => setMaxOversPerBowler(e.target.value)}
+                    className="input w-full"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={
+                  isSaving ||
+                  !tossWinnerId ||
+                  !(Number(totalOvers) >= 1) ||
+                  Number(playersPerSide) < 2 ||
+                  Number(playersPerSide) > 11
+                }
+                onClick={() => setupMutation.mutate()}
+                className="mt-5 min-h-[44px] rounded-full bg-primary px-6 py-2.5 text-sm font-extrabold text-white transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {setupMutation.isPending ? "Saving…" : "Save match setup"}
+              </button>
+            </div>
+
+            <div className="rounded-2xl border border-line bg-white p-6 max-md:p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-xl font-extrabold text-ink">
+                  2. Playing XIs ({serverPlayersPerSide} players each)
+                </h2>
+                {bothXIsReady && (
+                  <span className="rounded-full bg-soft px-3 py-1 text-xs font-extrabold text-primary">
+                    Ready
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-xs font-semibold text-secondary">
+                Save match setup first if you changed players per side.
+              </p>
+
+              <div className="mt-5 grid grid-cols-2 gap-5 max-md:grid-cols-1">
+                {[
+                  {
+                    teamId: match.teamAId,
+                    name: match.teamA?.name ?? "Team A",
+                    squad: teamASquadQuery.data ?? [],
+                    selectedIds: teamAXiIds,
+                    setSelectedIds: setTeamAXiIds,
+                    savedCount: xiTeamACount,
+                  },
+                  {
+                    teamId: match.teamBId,
+                    name: match.teamB?.name ?? "Team B",
+                    squad: teamBSquadQuery.data ?? [],
+                    selectedIds: teamBXiIds,
+                    setSelectedIds: setTeamBXiIds,
+                    savedCount: xiTeamBCount,
+                  },
+                ].map((team) => (
+                  <div
+                    key={team.teamId}
+                    className="rounded-xl border border-line p-4"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-display text-base font-extrabold text-ink">
+                        {team.name}
+                      </h3>
+                      <span className="text-xs font-bold text-secondary">
+                        {team.selectedIds.length}/{serverPlayersPerSide} selected
+                        {team.savedCount === serverPlayersPerSide ? " · Saved" : ""}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 max-h-60 space-y-2 overflow-y-auto pr-1">
+                      {team.squad.length === 0 ? (
+                        <p className="text-xs text-secondary">
+                          No active squad players found.
+                        </p>
+                      ) : (
+                        team.squad.map((member) => {
+                          const checked = team.selectedIds.includes(
+                            member.user.id,
+                          );
+                          const atLimit =
+                            !checked &&
+                            team.selectedIds.length >= serverPlayersPerSide;
+                          return (
+                            <button
+                              key={member.user.id}
+                              type="button"
+                              disabled={isSaving || atLimit}
+                              onClick={() =>
+                                toggleXiPlayer(
+                                  team.selectedIds,
+                                  team.setSelectedIds,
+                                  member.user.id,
+                                )
+                              }
+                              className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-sm font-semibold transition disabled:opacity-45 ${
+                                checked
+                                  ? "border-primary bg-soft text-primary"
+                                  : "border-line text-ink hover:border-primary/40"
+                              }`}
+                            >
+                              <span>{member.user.fullName}</span>
+                              <span className="text-xs">
+                                {checked ? "Selected" : "Select"}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={
+                        isSaving ||
+                        team.selectedIds.length !== serverPlayersPerSide
+                      }
+                      onClick={() =>
+                        saveXiMutation.mutate({
+                          teamId: team.teamId,
+                          playerIds: team.selectedIds,
+                        })
+                      }
+                      className="mt-3 min-h-[40px] w-full rounded-full border border-primary bg-white px-4 py-2 text-xs font-extrabold text-primary transition hover:bg-soft disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {saveXiMutation.isPending
+                        ? "Saving…"
+                        : `Save ${team.name} XI`}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-line bg-white p-6 max-md:p-4">
+              <h2 className="font-display text-xl font-extrabold text-ink">
+                3. Start match &amp; innings 1
+              </h2>
+              <p className="mt-1 text-sm text-secondary">
+                {canStartInnings1
+                  ? "Toss, overs, and both playing XIs are ready."
+                  : "Complete match setup and both playing XIs to start."}
+              </p>
+              <div className="mt-4 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  disabled={isSaving || !canStartInnings1}
+                  onClick={() => startInningsMutation.mutate(1)}
+                  className="min-h-[48px] rounded-full bg-live px-7 py-3 font-extrabold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {startInningsMutation.isPending
+                    ? "Starting…"
+                    : "● Start match & innings 1"}
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => openControlPanel("ABANDON")}
+                  className="min-h-[48px] rounded-full border border-line bg-white px-5 py-3 text-sm font-extrabold text-live"
+                >
+                  Abandon match
+                </button>
+              </div>
+              {controlPanel === "ABANDON" && (
+                <div className="mt-4">{renderAbandonConfirmation()}</div>
+              )}
+            </div>
+          </section>
+        )}
 
       {canStartInnings2 && (
         <section className="max-w-[760px] space-y-4">
@@ -1030,16 +1349,43 @@ export default function CoordinatorLiveScoringPage() {
               {teamName(innings[0].bowlingTeamId)} need{" "}
               {innings[0].totalRuns + 1} runs to win.
             </p>
-            <button
-              type="button"
-              disabled={isSaving}
-              onClick={() => startInningsMutation.mutate(2)}
-              className="mt-5 min-h-[48px] rounded-full bg-live px-7 py-3 font-extrabold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {startInningsMutation.isPending
-                ? "Starting…"
-                : "● Start innings 2"}
-            </button>
+            <div className="mt-5 flex flex-wrap gap-3">
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => startInningsMutation.mutate(2)}
+                className="min-h-[48px] rounded-full bg-live px-7 py-3 font-extrabold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {startInningsMutation.isPending
+                  ? "Starting…"
+                  : "● Start innings 2"}
+              </button>
+              {innings[0].status === "COMPLETED" &&
+                scoringState?.lastActiveEventId && (
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => openControlPanel("UNDO")}
+                    className="min-h-[48px] rounded-full border border-line bg-white px-5 py-3 text-sm font-extrabold text-ink"
+                  >
+                    Undo last event
+                  </button>
+                )}
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => openControlPanel("ABANDON")}
+                className="min-h-[48px] rounded-full border border-line bg-white px-5 py-3 text-sm font-extrabold text-live"
+              >
+                Abandon match
+              </button>
+            </div>
+            {controlPanel === "UNDO" && (
+              <div className="mt-4">{renderUndoConfirmation()}</div>
+            )}
+            {controlPanel === "ABANDON" && (
+              <div className="mt-4">{renderAbandonConfirmation()}</div>
+            )}
           </div>
         </section>
       )}
@@ -1138,17 +1484,13 @@ export default function CoordinatorLiveScoringPage() {
                       id="opening-striker"
                       value={strikerId}
                       placeholder="Select striker"
-                      options={battingXIPlayers
-                        .filter(
-                          (p) =>
-                            !scoringState.dismissedPlayerIds.includes(p.id) &&
-                            !scoringState.retiredHurtPlayerIds.includes(p.id),
-                        )
-                        .map((p) => ({
-                          value: p.id,
-                          label: p.fullName,
-                          disabled: p.id === nonStrikerId,
-                        }))}
+                      options={eligibleBattingPairPlayers.map((p) => ({
+                        value: p.id,
+                        label: scoringState.retiredHurtPlayerIds.includes(p.id)
+                          ? `${p.fullName} (Retired hurt)`
+                          : p.fullName,
+                        disabled: p.id === nonStrikerId,
+                      }))}
                       onChange={setStrikerId}
                     />
                   </div>
@@ -1160,17 +1502,13 @@ export default function CoordinatorLiveScoringPage() {
                       id="opening-non-striker"
                       value={nonStrikerId}
                       placeholder="Select non-striker"
-                      options={battingXIPlayers
-                        .filter(
-                          (p) =>
-                            !scoringState.dismissedPlayerIds.includes(p.id) &&
-                            !scoringState.retiredHurtPlayerIds.includes(p.id),
-                        )
-                        .map((p) => ({
-                          value: p.id,
-                          label: p.fullName,
-                          disabled: p.id === strikerId,
-                        }))}
+                      options={eligibleBattingPairPlayers.map((p) => ({
+                        value: p.id,
+                        label: scoringState.retiredHurtPlayerIds.includes(p.id)
+                          ? `${p.fullName} (Retired hurt)`
+                          : p.fullName,
+                        disabled: p.id === strikerId,
+                      }))}
                       onChange={setNonStrikerId}
                     />
                   </div>
@@ -1183,7 +1521,7 @@ export default function CoordinatorLiveScoringPage() {
                     !nonStrikerId ||
                     strikerId === nonStrikerId
                   }
-                  onClick={() => battingPairMutation.mutate()}
+                  onClick={() => battingPairMutation.mutate(undefined)}
                   className="mt-4 min-h-[44px] rounded-full bg-primary px-6 py-2.5 text-sm font-extrabold text-white transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {battingPairMutation.isPending
@@ -1233,7 +1571,7 @@ export default function CoordinatorLiveScoringPage() {
                 <button
                   type="button"
                   disabled={isSaving || !bowlerId}
-                  onClick={() => bowlerMutation.mutate()}
+                  onClick={() => bowlerMutation.mutate(undefined)}
                   className="mt-4 min-h-[44px] rounded-full bg-primary px-6 py-2.5 text-sm font-extrabold text-white transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {bowlerMutation.isPending ? "Saving…" : "Save bowler"}
@@ -1383,7 +1721,9 @@ export default function CoordinatorLiveScoringPage() {
                       ))}
                     </div>
 
-                    <p className="label mt-3">Additional extras (byes/leg-byes)</p>
+                    <p className="label mt-3">
+                      Additional extras (byes/leg-byes)
+                    </p>
                     <div className="flex flex-wrap gap-2">
                       {[0, 1, 2, 3, 4].map((r) => (
                         <button
@@ -1732,7 +2072,9 @@ export default function CoordinatorLiveScoringPage() {
                         {wicketDelivery === "NO_BALL" &&
                           wicketCompletedRuns > 0 && (
                             <div>
-                              <p className="label">Runs off bat (of {wicketCompletedRuns})</p>
+                              <p className="label">
+                                Runs off bat (of {wicketCompletedRuns})
+                              </p>
                               <div className="flex flex-wrap gap-2">
                                 {Array.from(
                                   { length: wicketCompletedRuns + 1 },
@@ -1765,7 +2107,9 @@ export default function CoordinatorLiveScoringPage() {
                         onClick={submitWicket}
                         className="min-h-[44px] rounded-full bg-live px-6 py-2.5 text-sm font-extrabold text-white disabled:cursor-not-allowed disabled:opacity-50"
                       >
-                        {scoreMutation.isPending ? "Saving…" : "Confirm wicket"}
+                        {scoreMutation.isPending
+                          ? "Saving…"
+                          : "Confirm wicket"}
                       </button>
                       <button
                         type="button"
@@ -1780,16 +2124,478 @@ export default function CoordinatorLiveScoringPage() {
                 )}
               </div>
             )}
+
+            {/* Stage 5D Controls Sheet */}
+            <div className="rounded-2xl border border-line bg-white p-5 max-md:p-4">
+              <p className="text-xs font-extrabold uppercase tracking-wide text-secondary">
+                Match &amp; innings controls
+              </p>
+              <div className="mt-3 grid grid-cols-3 gap-2.5 max-sm:grid-cols-2">
+                <button
+                  type="button"
+                  disabled={isSaving || !scoringState.lastActiveEventId}
+                  onClick={() => openControlPanel("UNDO")}
+                  className={`min-h-[44px] rounded-xl border px-3 text-xs font-extrabold transition disabled:opacity-45 ${
+                    controlPanel === "UNDO"
+                      ? "border-primary bg-soft text-primary"
+                      : "border-line text-ink hover:border-primary/50"
+                  }`}
+                >
+                  Undo last
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => openControlPanel("SWAP_PAIR")}
+                  className={`min-h-[44px] rounded-xl border px-3 text-xs font-extrabold transition disabled:opacity-45 ${
+                    controlPanel === "SWAP_PAIR"
+                      ? "border-primary bg-soft text-primary"
+                      : "border-line text-ink hover:border-primary/50"
+                  }`}
+                >
+                  Swap / batters
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    isSaving ||
+                    !scoringState.innings.currentStrikerId ||
+                    !scoringState.innings.currentNonStrikerId
+                  }
+                  onClick={() => openControlPanel("RETIRED_HURT")}
+                  className={`min-h-[44px] rounded-xl border px-3 text-xs font-extrabold transition disabled:opacity-45 ${
+                    controlPanel === "RETIRED_HURT"
+                      ? "border-primary bg-soft text-primary"
+                      : "border-line text-ink hover:border-primary/50"
+                  }`}
+                >
+                  Retired hurt
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving || !scoringState.innings.currentBowlerId}
+                  onClick={() => openControlPanel("REPLACE_BOWLER")}
+                  className={`min-h-[44px] rounded-xl border px-3 text-xs font-extrabold transition disabled:opacity-45 ${
+                    controlPanel === "REPLACE_BOWLER"
+                      ? "border-primary bg-soft text-primary"
+                      : "border-line text-ink hover:border-primary/50"
+                  }`}
+                >
+                  Replace bowler
+                </button>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => openControlPanel("LIMITS")}
+                  className={`min-h-[44px] rounded-xl border px-3 text-xs font-extrabold transition disabled:opacity-45 ${
+                    controlPanel === "LIMITS"
+                      ? "border-primary bg-soft text-primary"
+                      : "border-line text-ink hover:border-primary/50"
+                  }`}
+                >
+                  Overs / target
+                </button>
+                {scoringState.innings.inningsNumber === 1 && (
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => openControlPanel("END_INNINGS")}
+                    className={`min-h-[44px] rounded-xl border px-3 text-xs font-extrabold transition disabled:opacity-45 ${
+                      controlPanel === "END_INNINGS"
+                        ? "border-live bg-[#FDECEA] text-live"
+                        : "border-line text-ink hover:border-live/50"
+                    }`}
+                  >
+                    End innings 1
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => openControlPanel("ABANDON")}
+                  className={`min-h-[44px] rounded-xl border px-3 text-xs font-extrabold transition disabled:opacity-45 ${
+                    controlPanel === "ABANDON"
+                      ? "border-live bg-[#FDECEA] text-live"
+                      : "border-line text-live hover:border-live/50"
+                  }`}
+                >
+                  Abandon match
+                </button>
+              </div>
+
+              {controlPanel === "UNDO" && (
+                <div className="mt-4">{renderUndoConfirmation()}</div>
+              )}
+
+              {controlPanel === "SWAP_PAIR" && (
+                <div className="mt-4 rounded-2xl border border-line bg-subtle p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-display text-base font-extrabold text-ink">
+                      Swap or change batting pair
+                    </p>
+                    {scoringState.innings.currentStrikerId &&
+                      scoringState.innings.currentNonStrikerId && (
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          onClick={() =>
+                            battingPairMutation.mutate({
+                              striker: scoringState.innings.currentNonStrikerId!,
+                              nonStriker: scoringState.innings.currentStrikerId!,
+                            })
+                          }
+                          className="min-h-[38px] rounded-full border border-primary bg-white px-4 py-1.5 text-xs font-extrabold text-primary disabled:opacity-50"
+                        >
+                          Quick swap ends
+                        </button>
+                      )}
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-3 max-md:grid-cols-1">
+                    <div>
+                      <label htmlFor="swap-striker" className="label">
+                        Striker
+                      </label>
+                      <PremiumSelect
+                        id="swap-striker"
+                        value={swapStrikerId}
+                        placeholder="Select striker"
+                        options={eligibleBattingPairPlayers.map((p) => ({
+                          value: p.id,
+                          label: scoringState.retiredHurtPlayerIds.includes(p.id)
+                            ? `${p.fullName} (Retired hurt)`
+                            : p.fullName,
+                          disabled: p.id === swapNonStrikerId,
+                        }))}
+                        onChange={setSwapStrikerId}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="swap-non-striker" className="label">
+                        Non-striker
+                      </label>
+                      <PremiumSelect
+                        id="swap-non-striker"
+                        value={swapNonStrikerId}
+                        placeholder="Select non-striker"
+                        options={eligibleBattingPairPlayers.map((p) => ({
+                          value: p.id,
+                          label: scoringState.retiredHurtPlayerIds.includes(p.id)
+                            ? `${p.fullName} (Retired hurt)`
+                            : p.fullName,
+                          disabled: p.id === swapStrikerId,
+                        }))}
+                        onChange={setSwapNonStrikerId}
+                      />
+                    </div>
+                  </div>
+                  <div className="mt-4 flex gap-3">
+                    <button
+                      type="button"
+                      disabled={
+                        isSaving ||
+                        !swapStrikerId ||
+                        !swapNonStrikerId ||
+                        swapStrikerId === swapNonStrikerId
+                      }
+                      onClick={() =>
+                        battingPairMutation.mutate({
+                          striker: swapStrikerId,
+                          nonStriker: swapNonStrikerId,
+                        })
+                      }
+                      className="min-h-[44px] rounded-full bg-primary px-6 py-2 text-sm font-extrabold text-white disabled:opacity-50"
+                    >
+                      {battingPairMutation.isPending
+                        ? "Saving…"
+                        : "Save batting pair"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => setControlPanel(null)}
+                      className="min-h-[44px] rounded-full border border-line bg-white px-5 py-2 text-sm font-extrabold text-ink"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {controlPanel === "RETIRED_HURT" && (
+                <div className="mt-4 rounded-2xl border border-line bg-subtle p-4">
+                  <p className="font-display text-base font-extrabold text-ink">
+                    Record retired hurt
+                  </p>
+                  <div className="mt-3 grid grid-cols-2 gap-3 max-md:grid-cols-1">
+                    <div>
+                      <label htmlFor="retiring-batter" className="label">
+                        Retiring batter
+                      </label>
+                      <PremiumSelect
+                        id="retiring-batter"
+                        value={retiringBatterId}
+                        placeholder="Select batter"
+                        options={[
+                          ...(scoringState.innings.currentStrikerId
+                            ? [
+                                {
+                                  value: scoringState.innings.currentStrikerId,
+                                  label: `${playerName(
+                                    scoringState.innings.currentStrikerId,
+                                  )} (Striker)`,
+                                },
+                              ]
+                            : []),
+                          ...(scoringState.innings.currentNonStrikerId
+                            ? [
+                                {
+                                  value:
+                                    scoringState.innings.currentNonStrikerId,
+                                  label: `${playerName(
+                                    scoringState.innings.currentNonStrikerId,
+                                  )} (Non-striker)`,
+                                },
+                              ]
+                            : []),
+                        ]}
+                        onChange={setRetiringBatterId}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="replacement-batter" className="label">
+                        Replacement batter
+                      </label>
+                      <PremiumSelect
+                        id="replacement-batter"
+                        value={replacementBatterId}
+                        placeholder="Select replacement"
+                        options={incomingBatterOptions}
+                        onChange={setReplacementBatterId}
+                      />
+                    </div>
+                  </div>
+                  <div className="mt-4 flex gap-3">
+                    <button
+                      type="button"
+                      disabled={
+                        isSaving || !retiringBatterId || !replacementBatterId
+                      }
+                      onClick={() => retireHurtMutation.mutate()}
+                      className="min-h-[44px] rounded-full bg-primary px-6 py-2 text-sm font-extrabold text-white disabled:opacity-50"
+                    >
+                      {retireHurtMutation.isPending
+                        ? "Saving…"
+                        : "Confirm retired hurt"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => setControlPanel(null)}
+                      className="min-h-[44px] rounded-full border border-line bg-white px-5 py-2 text-sm font-extrabold text-ink"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {controlPanel === "REPLACE_BOWLER" && (
+                <div className="mt-4 rounded-2xl border border-line bg-subtle p-4">
+                  <p className="font-display text-base font-extrabold text-ink">
+                    Replace current bowler
+                  </p>
+                  <div className="mt-3 max-w-[360px]">
+                    <label htmlFor="replace-bowler-select" className="label">
+                      New bowler
+                    </label>
+                    <PremiumSelect
+                      id="replace-bowler-select"
+                      value={replaceBowlerId}
+                      placeholder="Select replacement bowler"
+                      options={bowlingXIPlayers.map((p) => {
+                        const prev =
+                          scoringState.previousOverBowlerIds.includes(p.id);
+                        const isCurr =
+                          p.id === scoringState.innings.currentBowlerId;
+                        const bowled =
+                          scoringState.bowlerOverCounts[p.id] ?? 0;
+                        const limit =
+                          scoringState.innings.effectiveMaxOversPerBowler;
+                        const maxed = limit !== null && bowled >= limit;
+                        return {
+                          value: p.id,
+                          label: p.fullName,
+                          disabled: isCurr || prev || maxed,
+                          hint: isCurr
+                            ? "Current bowler"
+                            : prev
+                              ? "Bowled previous over"
+                              : limit !== null
+                                ? `${bowled}/${limit} overs`
+                                : undefined,
+                        };
+                      })}
+                      onChange={setReplaceBowlerId}
+                    />
+                  </div>
+                  <div className="mt-4 flex gap-3">
+                    <button
+                      type="button"
+                      disabled={isSaving || !replaceBowlerId}
+                      onClick={() => bowlerMutation.mutate(replaceBowlerId)}
+                      className="min-h-[44px] rounded-full bg-primary px-6 py-2 text-sm font-extrabold text-white disabled:opacity-50"
+                    >
+                      {bowlerMutation.isPending ? "Saving…" : "Save bowler"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => setControlPanel(null)}
+                      className="min-h-[44px] rounded-full border border-line bg-white px-5 py-2 text-sm font-extrabold text-ink"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {controlPanel === "LIMITS" && (
+                <div className="mt-4 rounded-2xl border border-line bg-subtle p-4">
+                  <p className="font-display text-base font-extrabold text-ink">
+                    Reduce overs / bowler limit
+                    {scoringState.innings.inningsNumber === 2
+                      ? " / revised target"
+                      : ""}
+                  </p>
+                  <p className="mt-1 text-xs font-semibold text-live">
+                    Warning: Reducing overs or setting a revised target may
+                    immediately end the innings
+                    {scoringState.innings.inningsNumber === 2
+                      ? " and the match"
+                      : ""}
+                    .
+                  </p>
+                  <div className="mt-3 grid grid-cols-3 gap-3 max-md:grid-cols-1">
+                    <div>
+                      <label htmlFor="limit-overs" className="label">
+                        Overs limit
+                      </label>
+                      <input
+                        id="limit-overs"
+                        type="number"
+                        min={1}
+                        max={
+                          scoringState.innings.effectiveOversLimit ?? undefined
+                        }
+                        disabled={isSaving}
+                        value={limitOvers}
+                        onChange={(e) => setLimitOvers(e.target.value)}
+                        className="input w-full"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="limit-bowler" className="label">
+                        Max overs / bowler
+                      </label>
+                      <input
+                        id="limit-bowler"
+                        type="number"
+                        min={1}
+                        disabled={isSaving}
+                        value={limitMaxBowler}
+                        onChange={(e) => setLimitMaxBowler(e.target.value)}
+                        className="input w-full"
+                      />
+                    </div>
+                    {scoringState.innings.inningsNumber === 2 && (
+                      <div>
+                        <label htmlFor="limit-target" className="label">
+                          Revised target
+                        </label>
+                        <input
+                          id="limit-target"
+                          type="number"
+                          min={scoringState.innings.totalRuns + 1}
+                          disabled={isSaving}
+                          value={limitRevisedTarget}
+                          onChange={(e) =>
+                            setLimitRevisedTarget(e.target.value)
+                          }
+                          className="input w-full"
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <div className="mt-4 flex gap-3">
+                    <button
+                      type="button"
+                      disabled={isSaving || !limitOvers.trim()}
+                      onClick={() => limitsMutation.mutate()}
+                      className="min-h-[44px] rounded-full bg-primary px-6 py-2 text-sm font-extrabold text-white disabled:opacity-50"
+                    >
+                      {limitsMutation.isPending ? "Saving…" : "Apply limits"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => setControlPanel(null)}
+                      className="min-h-[44px] rounded-full border border-line bg-white px-5 py-2 text-sm font-extrabold text-ink"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {controlPanel === "END_INNINGS" &&
+                scoringState.innings.inningsNumber === 1 && (
+                  <div className="mt-4 rounded-2xl border border-live/25 bg-[#FFF5F4] p-4">
+                    <p className="font-display text-base font-extrabold text-ink">
+                      End innings 1?
+                    </p>
+                    <p className="mt-1 text-sm text-secondary">
+                      This will mark innings 1 as COMPLETED and cannot be undone.
+                    </p>
+                    <div className="mt-4 flex gap-3">
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => endInnings1Mutation.mutate()}
+                        className="min-h-[44px] rounded-full bg-live px-6 py-2 text-sm font-extrabold text-white disabled:opacity-50"
+                      >
+                        {endInnings1Mutation.isPending
+                          ? "Ending…"
+                          : "Confirm end innings 1"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSaving}
+                        onClick={() => setControlPanel(null)}
+                        className="min-h-[44px] rounded-full border border-line bg-white px-5 py-2 text-sm font-extrabold text-ink"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+              {controlPanel === "ABANDON" && (
+                <div className="mt-4">{renderAbandonConfirmation()}</div>
+              )}
+            </div>
           </section>
         )}
 
-      {match?.status === "COMPLETED" && (
+      {(match?.status === "COMPLETED" || match?.status === "ABANDONED") && (
         <section className="max-w-[760px] rounded-2xl border border-line bg-white p-8 text-center max-md:p-5">
           <p className="text-xs font-extrabold uppercase tracking-wide text-primary">
-            Match completed
+            {match.status === "ABANDONED" ? "Match abandoned" : "Match completed"}
           </p>
           <h2 className="mt-1 font-display text-2xl font-extrabold text-ink">
-            {match.resultDescription ?? "Match completed"}
+            {match.resultDescription ??
+              (match.status === "ABANDONED"
+                ? "Match abandoned"
+                : "Match completed")}
           </h2>
           {innings.length > 0 && (
             <div className="mt-4 flex flex-wrap justify-center gap-4 text-sm font-bold text-secondary">
@@ -1801,12 +2607,29 @@ export default function CoordinatorLiveScoringPage() {
               ))}
             </div>
           )}
-          <Link
-            to="/coordinator/matches"
-            className="mt-6 inline-block rounded-full bg-primary px-6 py-2.5 font-extrabold text-white"
-          >
-            Back to matches
-          </Link>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            {match.status === "COMPLETED" &&
+              current?.status === "COMPLETED" &&
+              scoringState?.lastActiveEventId && (
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() => openControlPanel("UNDO")}
+                  className="min-h-[44px] rounded-full border border-line bg-white px-6 py-2.5 text-sm font-extrabold text-ink"
+                >
+                  Undo last event
+                </button>
+              )}
+            <Link
+              to="/coordinator/matches"
+              className="inline-block rounded-full bg-primary px-6 py-2.5 font-extrabold text-white"
+            >
+              Back to matches
+            </Link>
+          </div>
+          {controlPanel === "UNDO" && (
+            <div className="mt-5">{renderUndoConfirmation()}</div>
+          )}
         </section>
       )}
     </div>
