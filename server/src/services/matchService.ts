@@ -2,6 +2,7 @@
 import { Prisma, MatchStatus } from "../../generated/prisma/client.js";
 import { prisma } from "../db/prisma.js";
 import { AppError } from "../utils/appError.js";
+import { computeCricketMatchResult } from "./scoreEventService.js";
 
 type CreateMatchInput = {
   tournamentSportId: string;
@@ -274,7 +275,17 @@ export async function getMatch(id: string, universityId: string) {
     throw new AppError(404, "Match not found");
   }
 
-  return match;
+  const innings1 = match.innings.find((inn) => inn.inningsNumber === 1);
+  const targetRuns =
+    innings1 &&
+    (innings1.status === "COMPLETED" || innings1.status === "DECLARED")
+      ? innings1.totalRuns + 1
+      : null;
+
+  return {
+    ...match,
+    targetRuns,
+  };
 }
 
 export async function updateMatch(
@@ -299,6 +310,77 @@ export async function updateMatch(
       400,
       "winnerTeamId must be one of the two teams in this match",
     );
+  }
+
+  const isAbandonOrCancel =
+    input.status === "ABANDONED" || input.status === "CANCELLED";
+
+  if (
+    !isAbandonOrCancel &&
+    (input.status !== undefined ||
+      input.winnerTeamId !== undefined ||
+      input.resultDescription !== undefined)
+  ) {
+    const [innings1, innings2] = await Promise.all([
+      prisma.innings.findUnique({
+        where: {
+          matchId_inningsNumber: {
+            matchId: id,
+            inningsNumber: 1,
+          },
+        },
+        select: {
+          totalRuns: true,
+          battingTeamId: true,
+          battingTeam: { select: { name: true } },
+        },
+      }),
+      prisma.innings.findUnique({
+        where: {
+          matchId_inningsNumber: {
+            matchId: id,
+            inningsNumber: 2,
+          },
+        },
+        select: {
+          status: true,
+          totalRuns: true,
+          wickets: true,
+          battingTeamId: true,
+          battingTeam: { select: { name: true } },
+        },
+      }),
+    ]);
+
+    if (
+      innings1 &&
+      innings2 &&
+      (innings2.status === "COMPLETED" || innings2.status === "DECLARED")
+    ) {
+      const computed = computeCricketMatchResult({
+        innings1TotalRuns: innings1.totalRuns,
+        innings1BattingTeamName: innings1.battingTeam.name,
+        innings1BattingTeamId: innings1.battingTeamId,
+        innings2TotalRuns: innings2.totalRuns,
+        innings2Wickets: innings2.wickets,
+        innings2BattingTeamName: innings2.battingTeam.name,
+        innings2BattingTeamId: innings2.battingTeamId,
+        playersPerSide: match.playersPerSide,
+      });
+
+      if (
+        (input.status !== undefined && input.status !== "COMPLETED") ||
+        (input.winnerTeamId !== undefined &&
+          input.winnerTeamId !== computed.winnerTeamId) ||
+        (input.resultDescription !== undefined &&
+          input.resultDescription !== computed.resultDescription)
+      ) {
+        throw new AppError(
+          409,
+          "Cannot modify match result to contradict the computed innings result",
+        );
+      }
+    }
   }
 
   if (input.totalOvers !== undefined) {

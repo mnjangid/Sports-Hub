@@ -203,11 +203,12 @@ export async function createInnings(
     if (
       typeof inningsNumber !== "number" ||
       !Number.isInteger(inningsNumber) ||
-      inningsNumber < 1
+      inningsNumber < 1 ||
+      inningsNumber > 2
     ) {
       res.status(400).json({
         success: false,
-        message: "inningsNumber must be a positive integer",
+        message: "inningsNumber must be 1 or 2",
       });
       return;
     }
@@ -332,6 +333,11 @@ export async function updateInnings(
 
     const innings = await inningsService.updateInnings(id, {
       status: status as InningsStatus,
+    });
+
+    broadcastToMatch(innings.matchId, {
+      type: "SCORE_UPDATED",
+      matchId: innings.matchId,
     });
 
     res.status(200).json({ success: true, data: innings });

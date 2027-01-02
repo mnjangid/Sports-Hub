@@ -485,6 +485,8 @@ test("PATCH /api/innings/:id blocks direct totalRuns/wickets/totalBalls edits an
     matchId: MATCH_1,
     status: "IN_PROGRESS",
   })) as unknown as typeof prisma.innings.update);
+  stubMethod(prisma, "$transaction", (async (fn: (tx: unknown) => Promise<unknown>) =>
+    fn({ innings: prisma.innings, match: prisma.match })) as unknown as typeof prisma.$transaction);
 
   const startRes = await request("PATCH", `/api/innings/${INNINGS_1}`, {
     token: adminToken,

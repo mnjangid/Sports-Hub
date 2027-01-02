@@ -29,8 +29,10 @@ afterEach(() => {
 interface MockInningsState {
   id: string;
   matchId: string;
+  inningsNumber: number;
   battingTeamId: string;
   bowlingTeamId: string;
+  battingTeam: { name: string };
   status: "NOT_STARTED" | "IN_PROGRESS" | "COMPLETED";
   totalRuns: number;
   wickets: number;
@@ -52,6 +54,11 @@ interface MockInningsState {
 
 interface MockOptions {
   innings?: Partial<MockInningsState>;
+  innings1?: {
+    totalRuns: number;
+    battingTeamId: string;
+    battingTeam: { name: string };
+  } | null;
   memberships?: Array<{ userId: string; teamId: string; tournamentSportId?: string }>;
   dismissedPlayers?: string[];
   deliveries?: Array<{ bowlerId: string | null; isLegalDelivery: boolean; eventType?: "DELIVERY" | "PENALTY_RUNS" }>;
@@ -63,8 +70,10 @@ function setupMockTransaction(opts: MockOptions = {}) {
   const state: MockInningsState = {
     id: INNINGS_ID,
     matchId: MATCH_ID,
+    inningsNumber: 1,
     battingTeamId: BATTING_TEAM_ID,
     bowlingTeamId: BOWLING_TEAM_ID,
+    battingTeam: { name: "Batting XI" },
     status: "IN_PROGRESS",
     totalRuns: 0,
     wickets: 0,
@@ -95,6 +104,7 @@ function setupMockTransaction(opts: MockOptions = {}) {
   const dismissedPlayers = new Set(opts.dismissedPlayers ?? []);
   const createdEvents: Array<Record<string, unknown>> = [];
   const inningsUpdates: Array<Record<string, unknown>> = [];
+  const matchUpdates: Array<Record<string, unknown>> = [];
   let seq = opts.lastSequenceNumber ?? 0;
   let attempts = 0;
 
@@ -111,7 +121,12 @@ function setupMockTransaction(opts: MockOptions = {}) {
 
     const tx = {
       innings: {
-        findUnique: async () => ({ ...state }),
+        findUnique: async ({ where }: { where: { id?: string; matchId_inningsNumber?: unknown } }) => {
+          if (where.matchId_inningsNumber) {
+            return opts.innings1 ?? null;
+          }
+          return { ...state };
+        },
         update: async ({ data }: { data: Record<string, unknown> }) => {
           inningsUpdates.push(data);
           if (typeof (data.totalRuns as { increment?: number })?.increment === "number") {
@@ -180,12 +195,19 @@ function setupMockTransaction(opts: MockOptions = {}) {
           return record;
         },
       },
+      match: {
+        update: async ({ data }: { data: Record<string, unknown> }) => {
+          matchUpdates.push(data);
+          state.match.status = (data.status as MockInningsState["match"]["status"]) ?? state.match.status;
+          return { ...state.match, ...data };
+        },
+      },
     };
 
     return fn(tx);
   }) as unknown as typeof prisma.$transaction;
 
-  return { state, createdEvents, inningsUpdates, getAttempts: () => attempts };
+  return { state, createdEvents, inningsUpdates, matchUpdates, getAttempts: () => attempts };
 }
 
 test("1. Zero completed runs (dot ball) keeps batting pair and increments legal balls", async () => {
@@ -966,4 +988,139 @@ test("22. Enforces consecutive over and maxOversPerBowler rules from ScoreEvents
       }),
     (err: unknown) => err instanceof AppError && err.statusCode === 409,
   );
+});
+
+test("23. Innings 2 chase won (including via penalty runs) completes innings and match with wickets margin", async () => {
+  const { state, matchUpdates } = setupMockTransaction({
+    innings: {
+      inningsNumber: 2,
+      totalRuns: 48,
+      wickets: 2,
+      totalBalls: 10,
+      battingTeam: { name: "Chasers" },
+      match: {
+        id: MATCH_ID,
+        status: "LIVE",
+        teamAId: BOWLING_TEAM_ID,
+        teamBId: BATTING_TEAM_ID,
+        tournamentSportId: TOURNAMENT_SPORT_ID,
+        totalOvers: 5,
+        playersPerSide: 6,
+        maxOversPerBowler: 2,
+      },
+    },
+    innings1: {
+      totalRuns: 50,
+      battingTeamId: BOWLING_TEAM_ID,
+      battingTeam: { name: "Defenders" },
+    },
+  });
+
+  const result = await createScoreEvent({
+    inningsId: INNINGS_ID,
+    runsOffBat: 0,
+    extras: 5,
+    extraType: "PENALTY",
+    eventType: "PENALTY_RUNS",
+  });
+
+  assert.equal(state.totalRuns, 53);
+  assert.equal(state.status, "COMPLETED");
+  assert.equal(state.currentStrikerId, null);
+  assert.equal(state.currentNonStrikerId, null);
+  assert.equal(state.currentBowlerId, null);
+  assert.equal(result.targetRuns, 51);
+  assert.deepEqual(matchUpdates[0], {
+    status: "COMPLETED",
+    winnerTeamId: BATTING_TEAM_ID,
+    resultDescription: "Chasers won by 3 wickets",
+  });
+});
+
+test("24. Innings 2 defended (all-out or overs completed below target) sets match winner and run margin", async () => {
+  const { state, matchUpdates } = setupMockTransaction({
+    innings: {
+      inningsNumber: 2,
+      totalRuns: 40,
+      wickets: 1,
+      totalBalls: 5,
+      battingTeam: { name: "Chasers" },
+      match: {
+        id: MATCH_ID,
+        status: "LIVE",
+        teamAId: BOWLING_TEAM_ID,
+        teamBId: BATTING_TEAM_ID,
+        tournamentSportId: TOURNAMENT_SPORT_ID,
+        totalOvers: 1,
+        playersPerSide: 5,
+        maxOversPerBowler: 1,
+      },
+    },
+    innings1: {
+      totalRuns: 50,
+      battingTeamId: BOWLING_TEAM_ID,
+      battingTeam: { name: "Defenders" },
+    },
+  });
+
+  await createScoreEvent({
+    inningsId: INNINGS_ID,
+    runsOffBat: 2,
+    extras: 0,
+    completedRuns: 2,
+  });
+
+  assert.equal(state.totalRuns, 42);
+  assert.equal(state.status, "COMPLETED");
+  assert.deepEqual(matchUpdates[0], {
+    status: "COMPLETED",
+    winnerTeamId: BOWLING_TEAM_ID,
+    resultDescription: "Defenders won by 8 runs",
+  });
+});
+
+test("25. Innings 2 tied (scores level when innings 2 ends) sets Match tied with null winnerTeamId", async () => {
+  const { state, matchUpdates } = setupMockTransaction({
+    innings: {
+      inningsNumber: 2,
+      totalRuns: 49,
+      wickets: 3,
+      totalBalls: 4,
+      battingTeam: { name: "Chasers" },
+      match: {
+        id: MATCH_ID,
+        status: "LIVE",
+        teamAId: BOWLING_TEAM_ID,
+        teamBId: BATTING_TEAM_ID,
+        tournamentSportId: TOURNAMENT_SPORT_ID,
+        totalOvers: 2,
+        playersPerSide: 5,
+        maxOversPerBowler: 1,
+      },
+    },
+    innings1: {
+      totalRuns: 50,
+      battingTeamId: BOWLING_TEAM_ID,
+      battingTeam: { name: "Defenders" },
+    },
+  });
+
+  // 4th wicket = all-out for 5-a-side, 1 run scored via run-out -> 50 vs 50
+  await createScoreEvent({
+    inningsId: INNINGS_ID,
+    runsOffBat: 1,
+    extras: 0,
+    completedRuns: 1,
+    dismissedPlayerId: BATTER_1,
+    dismissalType: "RUN_OUT",
+  });
+
+  assert.equal(state.totalRuns, 50);
+  assert.equal(state.wickets, 4);
+  assert.equal(state.status, "COMPLETED");
+  assert.deepEqual(matchUpdates[0], {
+    status: "COMPLETED",
+    winnerTeamId: null,
+    resultDescription: "Match tied",
+  });
 });

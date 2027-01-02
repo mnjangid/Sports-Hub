@@ -1583,4 +1583,131 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
   assert.equal(inningsAfterFailure?.wickets, 0);
   assert.equal(inningsAfterFailure?.currentStrikerId, player1Id);
   assert.equal(inningsAfterFailure?.currentNonStrikerId, player2Id);
+
+  // Stage 3C: Max 2 innings, innings 2 rules, target, chase completion, and result lock
+  const innings3Res = await request("POST", "/api/innings", {
+    token: adminToken,
+    body: {
+      matchId: cricketMatchId,
+      inningsNumber: 3,
+      battingTeamId: cTeam1Id,
+      bowlingTeamId: cTeam2Id,
+    },
+  });
+  assert.equal(innings3Res.status, 400);
+
+  // Unswapped innings 2 rejected (400)
+  const badTeamsInnings2Res = await request("POST", "/api/innings", {
+    token: adminToken,
+    body: {
+      matchId: cricketMatchId,
+      inningsNumber: 2,
+      battingTeamId: cTeam2Id,
+      bowlingTeamId: cTeam1Id,
+    },
+  });
+  assert.equal(badTeamsInnings2Res.status, 400);
+
+  // Valid swapped innings 2 created, but cannot start while innings 1 is IN_PROGRESS (409)
+  const innings2Res = await request("POST", "/api/innings", {
+    token: adminToken,
+    body: {
+      matchId: cricketMatchId,
+      inningsNumber: 2,
+      battingTeamId: cTeam1Id,
+      bowlingTeamId: cTeam2Id,
+    },
+  });
+  assert.equal(innings2Res.status, 201);
+  const innings2Id = innings2Res.json.data.id as string;
+
+  const earlyStart2Res = await request("PATCH", `/api/innings/${innings2Id}`, {
+    token: adminToken,
+    body: { status: "IN_PROGRESS" },
+  });
+  assert.equal(earlyStart2Res.status, 409);
+
+  // Complete innings 1, then start innings 2 and verify targetRuns = 5
+  const completeInnings1Res = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}`,
+    {
+      token: adminToken,
+      body: { status: "COMPLETED" },
+    },
+  );
+  assert.equal(completeInnings1Res.status, 200);
+
+  const startInnings2Res = await request("PATCH", `/api/innings/${innings2Id}`, {
+    token: adminToken,
+    body: { status: "IN_PROGRESS" },
+  });
+  assert.equal(startInnings2Res.status, 200);
+  assert.equal(startInnings2Res.json.data.targetRuns, 5);
+
+  const matchWithTargetRes = await request(
+    "GET",
+    `/api/matches/${cricketMatchId}?universityId=${univ.id}`,
+  );
+  assert.equal(matchWithTargetRes.status, 200);
+  assert.equal(matchWithTargetRes.json.data.targetRuns, 5);
+
+  // Chase target via penalty runs (5 >= 5) -> innings 2 & match complete immediately
+  const chaseWinRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: innings2Id,
+      runsOffBat: 0,
+      extras: 5,
+      extraType: "PENALTY",
+      eventType: "PENALTY_RUNS",
+    },
+  });
+  assert.equal(chaseWinRes.status, 201);
+
+  const completedMatchRes = await request(
+    "GET",
+    `/api/matches/${cricketMatchId}?universityId=${univ.id}`,
+  );
+  assert.equal(completedMatchRes.json.data.status, "COMPLETED");
+  assert.equal(completedMatchRes.json.data.winnerTeamId, cTeam1Id);
+  assert.equal(
+    completedMatchRes.json.data.resultDescription,
+    "Lions won by 2 wickets",
+  );
+
+  // Scoring after completion rejected (409)
+  const postCompletionScoreRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: innings2Id,
+      runsOffBat: 0,
+      extras: 5,
+      extraType: "PENALTY",
+      eventType: "PENALTY_RUNS",
+    },
+  });
+  assert.equal(postCompletionScoreRes.status, 409);
+
+  // Contradicting manual match result edit rejected (409), while CANCELLED still works
+  const contradictingResultRes = await request(
+    "PATCH",
+    `/api/matches/${cricketMatchId}`,
+    {
+      token: adminToken,
+      body: { winnerTeamId: cTeam2Id },
+    },
+  );
+  assert.equal(contradictingResultRes.status, 409);
+
+  const cancelMatchRes = await request(
+    "PATCH",
+    `/api/matches/${cricketMatchId}`,
+    {
+      token: adminToken,
+      body: { status: "CANCELLED" },
+    },
+  );
+  assert.equal(cancelMatchRes.status, 200);
+  assert.equal(cancelMatchRes.json.data.status, "CANCELLED");
 });

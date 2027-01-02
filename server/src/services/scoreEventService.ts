@@ -215,6 +215,54 @@ function calculateNextBattingPair(input: StrikeRotationInput): BattingPair | nul
   };
 }
 
+export interface MatchResultComputation {
+  winnerTeamId: string | null;
+  resultDescription: string;
+}
+
+export function computeCricketMatchResult(params: {
+  innings1TotalRuns: number;
+  innings1BattingTeamName: string;
+  innings1BattingTeamId: string;
+  innings2TotalRuns: number;
+  innings2Wickets: number;
+  innings2BattingTeamName: string;
+  innings2BattingTeamId: string;
+  playersPerSide: number;
+}): MatchResultComputation {
+  const {
+    innings1TotalRuns,
+    innings1BattingTeamName,
+    innings1BattingTeamId,
+    innings2TotalRuns,
+    innings2Wickets,
+    innings2BattingTeamName,
+    innings2BattingTeamId,
+    playersPerSide,
+  } = params;
+
+  if (innings2TotalRuns > innings1TotalRuns) {
+    const wicketsRemaining = playersPerSide - 1 - innings2Wickets;
+    return {
+      winnerTeamId: innings2BattingTeamId,
+      resultDescription: `${innings2BattingTeamName} won by ${wicketsRemaining} wickets`,
+    };
+  }
+
+  if (innings2TotalRuns < innings1TotalRuns) {
+    const runMargin = innings1TotalRuns - innings2TotalRuns;
+    return {
+      winnerTeamId: innings1BattingTeamId,
+      resultDescription: `${innings1BattingTeamName} won by ${runMargin} runs`,
+    };
+  }
+
+  return {
+    winnerTeamId: null,
+    resultDescription: "Match tied",
+  };
+}
+
 export async function validateBowlerEligibilityForInnings(
   tx: Prisma.TransactionClient,
   params: {
@@ -497,7 +545,10 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
       async (tx) => {
         const innings = await tx.innings.findUnique({
           where: { id: validInningsId },
-          include: { match: true },
+          include: {
+            match: true,
+            battingTeam: { select: { name: true } },
+          },
         });
 
         if (!innings) {
@@ -720,12 +771,44 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
           },
         });
 
+        let innings1ForTarget: {
+          totalRuns: number;
+          battingTeamId: string;
+          battingTeam: { name: string };
+        } | null = null;
+        let targetRuns: number | null = null;
+
+        if (innings.inningsNumber === 2) {
+          innings1ForTarget = await tx.innings.findUnique({
+            where: {
+              matchId_inningsNumber: {
+                matchId: innings.matchId,
+                inningsNumber: 1,
+              },
+            },
+            select: {
+              totalRuns: true,
+              battingTeamId: true,
+              battingTeam: { select: { name: true } },
+            },
+          });
+
+          if (innings1ForTarget) {
+            targetRuns = innings1ForTarget.totalRuns + 1;
+          }
+        }
+
         const isAllOut = Boolean(
           dismissedPlayerId && innings.wickets + 1 >= maxWickets,
         );
         const overEnded =
           isLegalDelivery && (innings.totalBalls + 1) % 6 === 0;
-        const inningsCompleted = isAllOut || isOversCompleted;
+        const nextTotalRuns = innings.totalRuns + creditedRuns;
+        const nextWickets = innings.wickets + (dismissedPlayerId ? 1 : 0);
+        const isTargetReached =
+          targetRuns !== null && nextTotalRuns >= targetRuns;
+        const inningsCompleted =
+          isAllOut || isOversCompleted || isTargetReached;
 
         const nextBattingPair = inningsCompleted
           ? null
@@ -778,9 +861,32 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
           },
         });
 
+        if (inningsCompleted && innings.inningsNumber === 2 && innings1ForTarget) {
+          const matchResult = computeCricketMatchResult({
+            innings1TotalRuns: innings1ForTarget.totalRuns,
+            innings1BattingTeamName: innings1ForTarget.battingTeam.name,
+            innings1BattingTeamId: innings1ForTarget.battingTeamId,
+            innings2TotalRuns: nextTotalRuns,
+            innings2Wickets: nextWickets,
+            innings2BattingTeamName: innings.battingTeam.name,
+            innings2BattingTeamId: innings.battingTeamId,
+            playersPerSide: match.playersPerSide,
+          });
+
+          await tx.match.update({
+            where: { id: innings.matchId },
+            data: {
+              status: "COMPLETED",
+              winnerTeamId: matchResult.winnerTeamId,
+              resultDescription: matchResult.resultDescription,
+            },
+          });
+        }
+
         return {
           scoreEvent,
           nextBattingPair,
+          ...(targetRuns !== null ? { targetRuns } : {}),
         };
       },
       {

@@ -4,6 +4,7 @@ import { prisma } from "../db/prisma.js";
 import { AppError } from "../utils/appError.js";
 import logger from "../utils/logger.js";
 import {
+  computeCricketMatchResult,
   validateBowlerEligibilityForInnings,
   withSerializationRetry,
 } from "./scoreEventService.js";
@@ -32,6 +33,10 @@ export async function createInnings(input: CreateInningsInput) {
     battingTeamId,
     bowlingTeamId,
   } = input;
+
+  if (inningsNumber < 1 || inningsNumber > 2) {
+    throw new AppError(400, "Cricket matches support at most 2 innings");
+  }
 
   const match = await prisma.match.findUnique({
     where: { id: matchId },
@@ -68,6 +73,32 @@ export async function createInnings(input: CreateInningsInput) {
       400,
       "Batting and bowling teams must be the two teams playing this match",
     );
+  }
+
+  if (inningsNumber === 2) {
+    const innings1 = await prisma.innings.findUnique({
+      where: {
+        matchId_inningsNumber: {
+          matchId,
+          inningsNumber: 1,
+        },
+      },
+      select: {
+        battingTeamId: true,
+        bowlingTeamId: true,
+      },
+    });
+
+    if (
+      innings1 &&
+      (battingTeamId !== innings1.bowlingTeamId ||
+        bowlingTeamId !== innings1.battingTeamId)
+    ) {
+      throw new AppError(
+        400,
+        "Innings 2 batting and bowling teams must be swapped from innings 1",
+      );
+    }
   }
 
   return prisma.innings.create({
@@ -140,125 +171,242 @@ export async function getInnings(id: string, universityId: string) {
     throw new AppError(404, "Innings not found");
   }
 
-  return innings;
+  let targetRuns: number | null = null;
+  if (innings.inningsNumber === 2) {
+    const innings1 = await prisma.innings.findUnique({
+      where: {
+        matchId_inningsNumber: {
+          matchId: innings.match.id,
+          inningsNumber: 1,
+        },
+      },
+      select: { totalRuns: true, status: true },
+    });
+
+    if (
+      innings1 &&
+      (innings1.status === "COMPLETED" || innings1.status === "DECLARED")
+    ) {
+      targetRuns = innings1.totalRuns + 1;
+    }
+  }
+
+  return {
+    ...innings,
+    targetRuns,
+  };
 }
 
 export async function updateInnings(
   id: string,
   input: UpdateInningsInput,
 ) {
-  const innings = await prisma.innings.findUnique({
-    where: { id },
-    include: {
-      match: {
-        select: {
-          id: true,
-          status: true,
-          teamAId: true,
-          teamBId: true,
-          totalOvers: true,
-          tossWinnerTeamId: true,
-          tossDecision: true,
-        },
-      },
-    },
-  });
+  return withSerializationRetry(() =>
+    prisma.$transaction(
+      async (tx) => {
+        const innings = await tx.innings.findUnique({
+          where: { id },
+          include: {
+            battingTeam: { select: { name: true } },
+            match: {
+              select: {
+                id: true,
+                status: true,
+                teamAId: true,
+                teamBId: true,
+                totalOvers: true,
+                playersPerSide: true,
+                tossWinnerTeamId: true,
+                tossDecision: true,
+              },
+            },
+          },
+        });
 
-  if (!innings) {
-    throw new AppError(404, "Innings not found");
-  }
-
-  const allowedTransitions: Record<InningsStatus, InningsStatus[]> = {
-    NOT_STARTED: ["IN_PROGRESS"],
-    IN_PROGRESS: ["COMPLETED", "DECLARED"],
-    COMPLETED: [],
-    DECLARED: [],
-  };
-
-  if (!allowedTransitions[innings.status].includes(input.status)) {
-    throw new AppError(
-      409,
-      `Cannot transition innings from ${innings.status} to ${input.status}`,
-    );
-  }
-
-  if (input.status === "IN_PROGRESS") {
-    if (innings.match.status !== "LIVE") {
-      throw new AppError(
-        409,
-        "Match must be LIVE before starting an innings",
-      );
-    }
-
-    if (
-      innings.match.totalOvers === null ||
-      !Number.isInteger(innings.match.totalOvers) ||
-      innings.match.totalOvers <= 0
-    ) {
-      throw new AppError(
-        409,
-        "Match totalOvers must be set before starting an innings",
-      );
-    }
-
-    if (innings.inningsNumber === 1) {
-      const { tossWinnerTeamId, tossDecision, teamAId, teamBId } = innings.match;
-
-      if (!tossWinnerTeamId || (tossDecision !== "BAT" && tossDecision !== "BOWL")) {
-        throw new AppError(
-          409,
-          "Match toss must be recorded before starting innings 1",
-        );
-      }
-
-      const expectedBattingTeamId =
-        tossDecision === "BAT"
-          ? tossWinnerTeamId
-          : tossWinnerTeamId === teamAId
-            ? teamBId
-            : teamAId;
-
-      if (innings.battingTeamId !== expectedBattingTeamId) {
-        throw new AppError(
-          409,
-          "Innings 1 batting team does not match the match toss decision",
-        );
-      }
-    }
-
-    const activeOtherInnings = await prisma.innings.findFirst({
-      where: {
-        matchId: innings.matchId,
-        status: "IN_PROGRESS",
-        id: { not: innings.id },
-      },
-      select: { id: true },
-    });
-
-    if (activeOtherInnings) {
-      throw new AppError(
-        409,
-        "Another innings in this match is already in progress",
-      );
-    }
-  }
-
-  const clearPointers =
-    input.status === "COMPLETED" || input.status === "DECLARED"
-      ? {
-          currentStrikerId: null,
-          currentNonStrikerId: null,
-          currentBowlerId: null,
+        if (!innings) {
+          throw new AppError(404, "Innings not found");
         }
-      : {};
 
-  return prisma.innings.update({
-    where: { id },
-    data: {
-      status: input.status,
-      ...clearPointers,
-    },
-  });
+        const allowedTransitions: Record<InningsStatus, InningsStatus[]> = {
+          NOT_STARTED: ["IN_PROGRESS"],
+          IN_PROGRESS: ["COMPLETED", "DECLARED"],
+          COMPLETED: [],
+          DECLARED: [],
+        };
+
+        if (!allowedTransitions[innings.status].includes(input.status)) {
+          throw new AppError(
+            409,
+            `Cannot transition innings from ${innings.status} to ${input.status}`,
+          );
+        }
+
+        let innings1ForResult: {
+          totalRuns: number;
+          status: InningsStatus;
+          battingTeamId: string;
+          bowlingTeamId: string;
+          battingTeam: { name: string };
+        } | null = null;
+
+        if (innings.inningsNumber === 2) {
+          innings1ForResult = await tx.innings.findUnique({
+            where: {
+              matchId_inningsNumber: {
+                matchId: innings.matchId,
+                inningsNumber: 1,
+              },
+            },
+            select: {
+              totalRuns: true,
+              status: true,
+              battingTeamId: true,
+              bowlingTeamId: true,
+              battingTeam: { select: { name: true } },
+            },
+          });
+        }
+
+        if (input.status === "IN_PROGRESS") {
+          if (innings.match.status !== "LIVE") {
+            throw new AppError(
+              409,
+              "Match must be LIVE before starting an innings",
+            );
+          }
+
+          if (
+            innings.match.totalOvers === null ||
+            !Number.isInteger(innings.match.totalOvers) ||
+            innings.match.totalOvers <= 0
+          ) {
+            throw new AppError(
+              409,
+              "Match totalOvers must be set before starting an innings",
+            );
+          }
+
+          if (innings.inningsNumber === 1) {
+            const { tossWinnerTeamId, tossDecision, teamAId, teamBId } = innings.match;
+
+            if (!tossWinnerTeamId || (tossDecision !== "BAT" && tossDecision !== "BOWL")) {
+              throw new AppError(
+                409,
+                "Match toss must be recorded before starting innings 1",
+              );
+            }
+
+            const expectedBattingTeamId =
+              tossDecision === "BAT"
+                ? tossWinnerTeamId
+                : tossWinnerTeamId === teamAId
+                  ? teamBId
+                  : teamAId;
+
+            if (innings.battingTeamId !== expectedBattingTeamId) {
+              throw new AppError(
+                409,
+                "Innings 1 batting team does not match the match toss decision",
+              );
+            }
+          } else if (innings.inningsNumber === 2) {
+            if (
+              !innings1ForResult ||
+              (innings1ForResult.status !== "COMPLETED" &&
+                innings1ForResult.status !== "DECLARED")
+            ) {
+              throw new AppError(
+                409,
+                "Innings 1 must be COMPLETED or DECLARED before starting innings 2",
+              );
+            }
+
+            if (
+              innings.battingTeamId !== innings1ForResult.bowlingTeamId ||
+              innings.bowlingTeamId !== innings1ForResult.battingTeamId
+            ) {
+              throw new AppError(
+                409,
+                "Innings 2 batting and bowling teams must be swapped from innings 1",
+              );
+            }
+          }
+
+          const activeOtherInnings = await tx.innings.findFirst({
+            where: {
+              matchId: innings.matchId,
+              status: "IN_PROGRESS",
+              id: { not: innings.id },
+            },
+            select: { id: true },
+          });
+
+          if (activeOtherInnings) {
+            throw new AppError(
+              409,
+              "Another innings in this match is already in progress",
+            );
+          }
+        }
+
+        const clearPointers =
+          input.status === "COMPLETED" || input.status === "DECLARED"
+            ? {
+                currentStrikerId: null,
+                currentNonStrikerId: null,
+                currentBowlerId: null,
+              }
+            : {};
+
+        const updatedInnings = await tx.innings.update({
+          where: { id },
+          data: {
+            status: input.status,
+            ...clearPointers,
+          },
+        });
+
+        if (
+          (input.status === "COMPLETED" || input.status === "DECLARED") &&
+          innings.inningsNumber === 2 &&
+          innings1ForResult
+        ) {
+          const matchResult = computeCricketMatchResult({
+            innings1TotalRuns: innings1ForResult.totalRuns,
+            innings1BattingTeamName: innings1ForResult.battingTeam.name,
+            innings1BattingTeamId: innings1ForResult.battingTeamId,
+            innings2TotalRuns: updatedInnings.totalRuns,
+            innings2Wickets: updatedInnings.wickets,
+            innings2BattingTeamName: innings.battingTeam.name,
+            innings2BattingTeamId: innings.battingTeamId,
+            playersPerSide: innings.match.playersPerSide,
+          });
+
+          await tx.match.update({
+            where: { id: innings.matchId },
+            data: {
+              status: "COMPLETED",
+              winnerTeamId: matchResult.winnerTeamId,
+              resultDescription: matchResult.resultDescription,
+            },
+          });
+        }
+
+        const targetRuns =
+          innings.inningsNumber === 2 && innings1ForResult
+            ? innings1ForResult.totalRuns + 1
+            : null;
+
+        return {
+          ...updatedInnings,
+          ...(targetRuns !== null ? { targetRuns } : {}),
+        };
+      },
+      {
+        isolationLevel: "Serializable",
+      },
+    ),
+  );
 }
 
 export async function deleteInnings(id: string) {
