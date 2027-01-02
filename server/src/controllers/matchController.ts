@@ -573,3 +573,65 @@ export async function deleteMatch(
     next(err);
   }
 }
+
+export async function getMatchPlayingXI(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const id = requireValidUuid(req.params.id, "id");
+    const universityId = requireValidUuid(
+      req.query.universityId,
+      "universityId",
+    );
+
+    const lineups = await matchService.getMatchPlayingXI(id, universityId);
+    res.status(200).json({ success: true, data: lineups });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function setMatchPlayingXI(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const id = requireValidUuid(req.params.id, "id");
+    const authUser = res.locals.authUser;
+
+    if (!authUser?.userId) {
+      throw new AppError(401, "Authentication required.");
+    }
+
+    const teamId = requireValidUuid(req.body?.teamId, "teamId");
+    const rawPlayerIds = req.body?.playerIds;
+
+    if (!Array.isArray(rawPlayerIds)) {
+      res.status(400).json({
+        success: false,
+        message: "playerIds must be an array of user UUIDs.",
+      });
+      return;
+    }
+
+    const playerIds = rawPlayerIds.map((pid, idx) =>
+      requireValidUuid(pid, `playerIds[${idx}]`),
+    );
+
+    const result = await matchService.setMatchPlayingXI(id, authUser.userId, {
+      teamId,
+      playerIds,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Playing XI updated successfully.",
+      data: result,
+    });
+  } catch (err) {
+    next(err);
+  }
+}

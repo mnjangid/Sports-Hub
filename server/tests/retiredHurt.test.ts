@@ -137,6 +137,9 @@ function setupMockTx(opts: {
           return ev;
         },
       },
+      matchLineupPlayer: {
+        count: async () => 0,
+      },
     };
 
     return fn(tx);

@@ -2,10 +2,12 @@
 import { Prisma, MatchStatus } from "../../generated/prisma/client.js";
 import { prisma } from "../db/prisma.js";
 import { AppError } from "../utils/appError.js";
+import logger from "../utils/logger.js";
 import {
   computeCricketMatchResult,
   computeDefaultMaxOversPerBowler,
   validateMaxOversPerBowler,
+  withSerializationRetry,
 } from "./scoreEventService.js";
 
 type CreateMatchInput = {
@@ -515,4 +517,248 @@ export async function deleteMatch(id: string) {
   return prisma.match.delete({
     where: { id },
   });
+}
+
+export async function getMatchPlayingXI(matchId: string, universityId: string) {
+  const match = await prisma.match.findFirst({
+    where: {
+      id: matchId,
+      tournament: { universityId },
+    },
+    select: {
+      id: true,
+      teamAId: true,
+      teamBId: true,
+      playersPerSide: true,
+      lineupPlayers: {
+        orderBy: { createdAt: "asc" },
+        select: {
+          teamId: true,
+          userId: true,
+          user: {
+            select: {
+              id: true,
+              fullName: true,
+              rollNumber: true,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (!match) {
+    throw new AppError(404, "Match not found");
+  }
+
+  return {
+    matchId: match.id,
+    playersPerSide: match.playersPerSide,
+    teamA: {
+      teamId: match.teamAId,
+      players: match.lineupPlayers
+        .filter((p) => p.teamId === match.teamAId)
+        .map((p) => p.user),
+    },
+    teamB: {
+      teamId: match.teamBId,
+      players: match.lineupPlayers
+        .filter((p) => p.teamId === match.teamBId)
+        .map((p) => p.user),
+    },
+  };
+}
+
+export interface SetMatchPlayingXIInput {
+  teamId: string;
+  playerIds: string[];
+}
+
+export async function setMatchPlayingXI(
+  matchId: string,
+  updatedBy: string,
+  input: SetMatchPlayingXIInput,
+) {
+  const { teamId, playerIds } = input;
+  const uniquePlayerIds = Array.from(new Set(playerIds));
+
+  if (uniquePlayerIds.length !== playerIds.length) {
+    throw new AppError(400, "Playing XI players must be distinct.");
+  }
+
+  const result = await withSerializationRetry(() =>
+    prisma.$transaction(
+      async (tx) => {
+        const match = await tx.match.findUnique({
+          where: { id: matchId },
+          select: {
+            id: true,
+            status: true,
+            tournamentSportId: true,
+            teamAId: true,
+            teamBId: true,
+            playersPerSide: true,
+          },
+        });
+
+        if (!match) {
+          throw new AppError(404, "Match not found.");
+        }
+
+        if (
+          match.status === "COMPLETED" ||
+          match.status === "CANCELLED" ||
+          match.status === "ABANDONED"
+        ) {
+          throw new AppError(
+            409,
+            "Cannot update playing XI for a finished or cancelled match.",
+          );
+        }
+
+        if (teamId !== match.teamAId && teamId !== match.teamBId) {
+          throw new AppError(
+            400,
+            "teamId must be one of the two teams in this match.",
+          );
+        }
+
+        if (uniquePlayerIds.length !== match.playersPerSide) {
+          throw new AppError(
+            400,
+            `Playing XI must contain exactly ${match.playersPerSide} players.`,
+          );
+        }
+
+        const memberships = await tx.teamMembership.findMany({
+          where: {
+            userId: { in: uniquePlayerIds },
+            teamId,
+            tournamentSportId: match.tournamentSportId,
+            status: "ACTIVE",
+          },
+          select: { userId: true },
+        });
+
+        if (memberships.length !== uniquePlayerIds.length) {
+          throw new AppError(
+            400,
+            "All selected players must be active members of the team in this tournament sport.",
+          );
+        }
+
+        const existingLineup = await tx.matchLineupPlayer.findMany({
+          where: { matchId, teamId },
+          select: { userId: true },
+        });
+        const previousPlayerIds = existingLineup.map((p) => p.userId);
+
+        const startedInnings = await tx.innings.findFirst({
+          where: {
+            matchId,
+            status: { not: "NOT_STARTED" },
+          },
+          select: { id: true },
+        });
+
+        if (startedInnings && previousPlayerIds.length > 0) {
+          const removedIds = previousPlayerIds.filter(
+            (uid) => !uniquePlayerIds.includes(uid),
+          );
+
+          if (removedIds.length > 0) {
+            const activeInPair = await tx.innings.findFirst({
+              where: {
+                matchId,
+                OR: [
+                  { currentStrikerId: { in: removedIds } },
+                  { currentNonStrikerId: { in: removedIds } },
+                  { currentBowlerId: { in: removedIds } },
+                ],
+              },
+              select: { id: true },
+            });
+
+            if (activeInPair) {
+              throw new AppError(
+                409,
+                "Cannot remove a player who is part of the current batting pair or current bowler.",
+              );
+            }
+
+            const participatedEvent = await tx.scoreEvent.findFirst({
+              where: {
+                innings: { matchId },
+                OR: [
+                  { strikerId: { in: removedIds } },
+                  { nonStrikerId: { in: removedIds } },
+                  { bowlerId: { in: removedIds } },
+                  { dismissedPlayerId: { in: removedIds } },
+                ],
+              },
+              select: { id: true },
+            });
+
+            if (participatedEvent) {
+              throw new AppError(
+                409,
+                "Cannot remove a player who has already batted or bowled in this match.",
+              );
+            }
+          }
+        }
+
+        await tx.matchLineupPlayer.deleteMany({
+          where: { matchId, teamId },
+        });
+
+        await tx.matchLineupPlayer.createMany({
+          data: uniquePlayerIds.map((userId) => ({
+            matchId,
+            teamId,
+            tournamentSportId: match.tournamentSportId,
+            userId,
+          })),
+        });
+
+        const players = await tx.matchLineupPlayer.findMany({
+          where: { matchId, teamId },
+          orderBy: { createdAt: "asc" },
+          select: {
+            user: {
+              select: {
+                id: true,
+                fullName: true,
+                rollNumber: true,
+              },
+            },
+          },
+        });
+
+        return {
+          matchId,
+          teamId,
+          players: players.map((p) => p.user),
+          previousPlayerIds,
+        };
+      },
+      {
+        isolationLevel: "Serializable",
+      },
+    ),
+  );
+
+  logger.info("Match playing XI updated", {
+    matchId,
+    teamId,
+    updatedBy,
+    previousPlayerIds: result.previousPlayerIds,
+    playerIds: uniquePlayerIds,
+  });
+
+  return {
+    matchId: result.matchId,
+    teamId: result.teamId,
+    players: result.players,
+  };
 }

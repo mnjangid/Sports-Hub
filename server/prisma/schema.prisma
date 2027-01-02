@@ -174,6 +174,7 @@ model User {
   currentStrikerInnings    Innings[] @relation("CurrentStriker")
   currentNonStrikerInnings Innings[] @relation("CurrentNonStriker")
   currentBowlerInnings     Innings[] @relation("CurrentBowler")
+  matchLineupPlayers       MatchLineupPlayer[]
 
   scoreRevisions ScoreEventRevision[] @relation("RevisionEditor")
 
@@ -313,6 +314,7 @@ model Team {
 
   battingInnings Innings[] @relation("BattingTeam")
   bowlingInnings Innings[] @relation("BowlingTeam")
+  matchLineupPlayers MatchLineupPlayer[]
 
   @@unique([id, tournamentId])
   @@unique([id, tournamentSportId])
@@ -370,12 +372,31 @@ model Match {
   teamB      Team  @relation("MatchTeamB", fields: [teamBId, tournamentSportId], references: [id, tournamentSportId], onDelete: Restrict)
   winnerTeam Team? @relation("MatchWinner", fields: [winnerTeamId, tournamentSportId], references: [id, tournamentSportId], onDelete: Restrict)
 
-  innings Innings[]
-  notices Notice[]
+  innings       Innings[]
+  notices       Notice[]
+  lineupPlayers MatchLineupPlayer[]
 
   @@index([tournamentId, status])
   @@index([tournamentSportId, status])
   @@index([scheduledAt])
+}
+
+model MatchLineupPlayer {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  matchId           String   @db.Uuid
+  teamId            String   @db.Uuid
+  tournamentSportId String   @db.Uuid
+  userId            String   @db.Uuid
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  team  Team  @relation(fields: [teamId, tournamentSportId], references: [id, tournamentSportId], onDelete: Restrict)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([matchId, teamId, userId])
+  @@unique([matchId, userId])
+  @@index([matchId, teamId])
+  @@index([userId])
 }
 
 // ---------- CRICKET SCORING ----------

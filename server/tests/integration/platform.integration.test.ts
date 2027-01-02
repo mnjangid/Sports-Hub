@@ -635,6 +635,20 @@ test("2. Populated two-university tenant isolation, RBAC, CoordinatorAssignment 
     token: coordAToken,
     body: { teamId: teamA2Id, userId: playerA3Id, teamRole: "CAPTAIN" },
   });
+  const playerA4Id = (
+    await request("POST", "/api/auth/register", {
+      body: {
+        fullName: "Player A4",
+        email: "playera4@univa.test",
+        password: "Password123!",
+        universityId: univAId,
+      },
+    })
+  ).json.data.user.id as string;
+  await request("POST", "/api/team-memberships", {
+    token: coordAToken,
+    body: { teamId: teamA2Id, userId: playerA4Id, teamRole: "MEMBER" },
+  });
 
   const memB1Id = (
     await request("POST", "/api/team-memberships", {
@@ -662,9 +676,18 @@ test("2. Populated two-university tenant isolation, RBAC, CoordinatorAssignment 
     body: {
       status: "LIVE",
       totalOvers: 20,
+      playersPerSide: 2,
       tossWinnerTeamId: teamA1Id,
       tossDecision: "BAT",
     },
+  });
+  await request("PATCH", `/api/matches/${matchAId}/playing-xi`, {
+    token: coordAToken,
+    body: { teamId: teamA1Id, playerIds: [playerA1Id, playerA2Id] },
+  });
+  await request("PATCH", `/api/matches/${matchAId}/playing-xi`, {
+    token: coordAToken,
+    body: { teamId: teamA2Id, playerIds: [playerA3Id, playerA4Id] },
   });
   const inningsAId = (
     await request("POST", "/api/innings", {
@@ -1300,6 +1323,26 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
     body: { teamId: cTeam1Id, userId: player3Id, teamRole: "CAPTAIN" },
   });
 
+  const registerAndAdd = async (fullName: string, email: string, teamId: string) => {
+    const reg = await request("POST", "/api/auth/register", {
+      body: { fullName, email, password: "Password123!", universityId: univ.id },
+    });
+    assert.equal(reg.status, 201);
+    const uid = reg.json.data.user.id as string;
+    const mem = await request("POST", "/api/team-memberships", {
+      token: adminToken,
+      body: { teamId, userId: uid, teamRole: "MEMBER" },
+    });
+    assert.equal(mem.status, 201);
+    return uid;
+  };
+
+  const extraBatterId = await registerAndAdd("Sub Batter", "sub.batter@mbm.test", cTeam2Id);
+  const spareBatterId = await registerAndAdd("Spare Batter", "spare.batter@mbm.test", cTeam2Id);
+  const player4Id = await registerAndAdd("Lions Bowler 2", "lions.p4@mbm.test", cTeam1Id);
+  const player5Id = await registerAndAdd("Lions Bowler 3", "lions.p5@mbm.test", cTeam1Id);
+  const spareBowlerId = await registerAndAdd("Lions Spare", "lions.spare@mbm.test", cTeam1Id);
+
   // D. Match creation & sport isolation
   const cricketMatchRes = await request("POST", "/api/matches", {
     token: adminToken,
@@ -1444,6 +1487,52 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
   assert.equal(validMatchUpdateRes.status, 200);
   assert.equal(validMatchUpdateRes.json.data.maxOversPerBowler, 1);
 
+  // Stage 3F: Starting innings 1 without playing XIs is rejected (409)
+  const startWithoutXIRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}`,
+    {
+      token: adminToken,
+      body: { status: "IN_PROGRESS" },
+    },
+  );
+  assert.equal(startWithoutXIRes.status, 409);
+
+  const setXI1Res = await request(
+    "PATCH",
+    `/api/matches/${cricketMatchId}/playing-xi`,
+    {
+      token: adminToken,
+      body: {
+        teamId: cTeam2Id,
+        playerIds: [player1Id, player2Id, extraBatterId],
+      },
+    },
+  );
+  assert.equal(setXI1Res.status, 200);
+
+  const setXI2Res = await request(
+    "PATCH",
+    `/api/matches/${cricketMatchId}/playing-xi`,
+    {
+      token: adminToken,
+      body: {
+        teamId: cTeam1Id,
+        playerIds: [player3Id, player4Id, player5Id],
+      },
+    },
+  );
+  assert.equal(setXI2Res.status, 200);
+
+  // Guest can read both XIs
+  const getXIRes = await request(
+    "GET",
+    `/api/matches/${cricketMatchId}/playing-xi?universityId=${univ.id}`,
+  );
+  assert.equal(getXIRes.status, 200);
+  assert.equal(getXIRes.json.data.teamA.players.length, 3);
+  assert.equal(getXIRes.json.data.teamB.players.length, 3);
+
   const startInningsRes = await request(
     "PATCH",
     `/api/innings/${cricketInningsId}`,
@@ -1453,6 +1542,20 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
     },
   );
   assert.equal(startInningsRes.status, 200);
+
+  // Unused player in XI (player5Id) can be swapped after start, while non-XI spareBatterId cannot bat
+  const swapUnusedRes = await request(
+    "PATCH",
+    `/api/matches/${cricketMatchId}/playing-xi`,
+    {
+      token: adminToken,
+      body: {
+        teamId: cTeam1Id,
+        playerIds: [player3Id, player4Id, spareBowlerId],
+      },
+    },
+  );
+  assert.equal(swapUnusedRes.status, 200);
 
   // Once innings has started, changing toss/totalOvers/playersPerSide/maxOversPerBowler is blocked (409)
   const lockedMatchRes = await request(
@@ -1555,28 +1658,36 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
   });
   assert.equal(scoreRes.status, 201);
 
+  // Stage 3F: Removing a player who already batted/bowled (player1Id) is rejected (409), and non-XI spareBatterId is rejected (400)
+  const removeUsedPlayerRes = await request(
+    "PATCH",
+    `/api/matches/${cricketMatchId}/playing-xi`,
+    {
+      token: adminToken,
+      body: {
+        teamId: cTeam2Id,
+        playerIds: [player2Id, extraBatterId, spareBatterId],
+      },
+    },
+  );
+  assert.equal(removeUsedPlayerRes.status, 409);
+
+  const nonXIBatterRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}/retired-hurt`,
+    {
+      token: adminToken,
+      body: {
+        retiredBatterId: player1Id,
+        replacementBatterId: spareBatterId,
+        expectedStrikerId: player1Id,
+        expectedNonStrikerId: player2Id,
+      },
+    },
+  );
+  assert.equal(nonXIBatterRes.status, 400);
+
   // Stage 3D: Retired hurt on innings 1, stale check, replacement at retired end, and return via batting-pair
-  const extraBatterRes = await request("POST", "/api/auth/register", {
-    body: {
-      fullName: "Sub Batter",
-      email: "sub.batter@mbm.test",
-      password: "Password123!",
-      universityId: univ.id,
-    },
-  });
-  assert.equal(extraBatterRes.status, 201);
-  const extraBatterId = extraBatterRes.json.data.user.id as string;
-
-  const addExtraBatterRes = await request("POST", "/api/team-memberships", {
-    token: adminToken,
-    body: {
-      teamId: cTeam2Id,
-      userId: extraBatterId,
-      teamRole: "MEMBER",
-    },
-  });
-  assert.equal(addExtraBatterRes.status, 201);
-
   const retireHurtRes = await request(
     "PATCH",
     `/api/innings/${cricketInningsId}/retired-hurt`,

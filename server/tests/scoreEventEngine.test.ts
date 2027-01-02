@@ -202,6 +202,9 @@ function setupMockTransaction(opts: MockOptions = {}) {
           return { ...state.match, ...data };
         },
       },
+      matchLineupPlayer: {
+        count: async () => 0,
+      },
     };
 
     return fn(tx);

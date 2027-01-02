@@ -9,6 +9,7 @@ import {
   resolveEffectiveInningsLimits,
   validateBowlerEligibilityForInnings,
   validateMaxOversPerBowler,
+  validatePlayersInMatchLineupIfConfigured,
   withSerializationRetry,
 } from "./scoreEventService.js";
 
@@ -329,6 +330,31 @@ export async function updateInnings(
                 "Innings 1 batting team does not match the match toss decision",
               );
             }
+
+            const [teamAXICount, teamBXICount] = await Promise.all([
+              tx.matchLineupPlayer.count({
+                where: {
+                  matchId: innings.matchId,
+                  teamId: innings.match.teamAId,
+                },
+              }),
+              tx.matchLineupPlayer.count({
+                where: {
+                  matchId: innings.matchId,
+                  teamId: innings.match.teamBId,
+                },
+              }),
+            ]);
+
+            if (
+              teamAXICount !== innings.match.playersPerSide ||
+              teamBXICount !== innings.match.playersPerSide
+            ) {
+              throw new AppError(
+                409,
+                "Both teams must have a complete playing XI selected before starting innings 1",
+              );
+            }
           } else if (innings.inningsNumber === 2) {
             if (
               !innings1ForResult ||
@@ -524,6 +550,13 @@ export async function updateBattingPair(
           );
         }
 
+        await validatePlayersInMatchLineupIfConfigured(tx, {
+          matchId: innings.matchId,
+          teamId: innings.battingTeamId,
+          playerIds: [strikerId, nonStrikerId],
+          roleLabel: "Both batters",
+        });
+
         const previousDismissal = await tx.scoreEvent.findFirst({
           where: {
             inningsId: id,
@@ -686,6 +719,13 @@ export async function retireHurtBatter(
           );
         }
 
+        await validatePlayersInMatchLineupIfConfigured(tx, {
+          matchId: innings.matchId,
+          teamId: innings.battingTeamId,
+          playerIds: [replacementBatterId],
+          roleLabel: "Replacement batter",
+        });
+
         const previousDismissal = await tx.scoreEvent.findFirst({
           where: {
             inningsId: id,
@@ -846,6 +886,13 @@ export async function updateBowler(
             "Bowler must be an active member of the bowling team.",
           );
         }
+
+        await validatePlayersInMatchLineupIfConfigured(tx, {
+          matchId: innings.matchId,
+          teamId: innings.bowlingTeamId,
+          playerIds: [bowlerId],
+          roleLabel: "Bowler",
+        });
 
         let innings1Limits: {
           oversLimit: number | null;

@@ -101,6 +101,9 @@ function setupMockTx(opts: {
       scoreEvent: {
         findMany: async () => deliveries,
       },
+      matchLineupPlayer: {
+        count: async () => 0,
+      },
     };
 
     return fn(tx);

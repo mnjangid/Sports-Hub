@@ -105,6 +105,9 @@ function setupMockTx(opts: {
           return hit ? { dismissedPlayerId: hit } : null;
         },
       },
+      matchLineupPlayer: {
+        count: async () => 0,
+      },
     };
 
     return fn(tx);

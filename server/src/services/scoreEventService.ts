@@ -348,6 +348,44 @@ export function computeCricketMatchResult(params: {
   };
 }
 
+export async function validatePlayersInMatchLineupIfConfigured(
+  tx: Prisma.TransactionClient,
+  params: {
+    matchId: string;
+    teamId: string;
+    playerIds: string[];
+    roleLabel: string;
+  },
+) {
+  const { matchId, teamId, playerIds, roleLabel } = params;
+  if (playerIds.length === 0) return;
+
+  const lineupCount = await tx.matchLineupPlayer.count({
+    where: { matchId, teamId },
+  });
+
+  // Matches already started without an XI keep the active TeamMembership check only.
+  if (lineupCount === 0) {
+    return;
+  }
+
+  const uniquePlayerIds = Array.from(new Set(playerIds));
+  const matchedCount = await tx.matchLineupPlayer.count({
+    where: {
+      matchId,
+      teamId,
+      userId: { in: uniquePlayerIds },
+    },
+  });
+
+  if (matchedCount !== uniquePlayerIds.length) {
+    throw new AppError(
+      400,
+      `${roleLabel} must be in the team's selected playing XI.`,
+    );
+  }
+}
+
 export async function validateBowlerEligibilityForInnings(
   tx: Prisma.TransactionClient,
   params: {
@@ -821,6 +859,24 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
               "One or more players are not active members of the correct team.",
             );
           }
+
+          await validatePlayersInMatchLineupIfConfigured(tx, {
+            matchId: innings.matchId,
+            teamId: battingTeamId,
+            playerIds: [
+              strikerId,
+              nonStrikerId,
+              ...(dismissedPlayerId && incomingBatterId ? [incomingBatterId] : []),
+            ],
+            roleLabel: "Batting players",
+          });
+
+          await validatePlayersInMatchLineupIfConfigured(tx, {
+            matchId: innings.matchId,
+            teamId: bowlingTeamId,
+            playerIds: [currentBowlerId],
+            roleLabel: "Bowler",
+          });
 
           await validateBowlerEligibilityForInnings(tx, {
             inningsId,
