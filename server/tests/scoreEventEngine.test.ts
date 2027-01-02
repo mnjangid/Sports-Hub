@@ -1127,3 +1127,185 @@ test("25. Innings 2 tied (scores level when innings 2 ends) sets Match tied with
     resultDescription: "Match tied",
   });
 });
+
+test("26. Fielder rules for CAUGHT, STUMPED, RUN_OUT, and non-fielder events", async () => {
+  const SUB_FIELDER = "cccc1111-1111-4111-8111-111111111111";
+  const allMemberships = [
+    { userId: BATTER_1, teamId: BATTING_TEAM_ID, tournamentSportId: TOURNAMENT_SPORT_ID },
+    { userId: BATTER_2, teamId: BATTING_TEAM_ID, tournamentSportId: TOURNAMENT_SPORT_ID },
+    { userId: BATTER_3, teamId: BATTING_TEAM_ID, tournamentSportId: TOURNAMENT_SPORT_ID },
+    { userId: BOWLER_1, teamId: BOWLING_TEAM_ID, tournamentSportId: TOURNAMENT_SPORT_ID },
+    { userId: BOWLER_2, teamId: BOWLING_TEAM_ID, tournamentSportId: TOURNAMENT_SPORT_ID },
+    { userId: SUB_FIELDER, teamId: BOWLING_TEAM_ID, tournamentSportId: TOURNAMENT_SPORT_ID },
+  ];
+
+  setupMockTransaction({ memberships: allMemberships });
+
+  // CAUGHT requires fielderId
+  await assert.rejects(
+    () =>
+      createScoreEvent({
+        inningsId: INNINGS_ID,
+        runsOffBat: 0,
+        extras: 0,
+        completedRuns: 0,
+        dismissedPlayerId: BATTER_1,
+        dismissalType: "CAUGHT",
+        incomingBatterId: BATTER_3,
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 400,
+  );
+
+  // CAUGHT rejects assistFielderId
+  await assert.rejects(
+    () =>
+      createScoreEvent({
+        inningsId: INNINGS_ID,
+        runsOffBat: 0,
+        extras: 0,
+        completedRuns: 0,
+        dismissedPlayerId: BATTER_1,
+        dismissalType: "CAUGHT",
+        incomingBatterId: BATTER_3,
+        fielderId: BOWLER_2,
+        assistFielderId: SUB_FIELDER,
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 400,
+  );
+
+  // Caught and bowled (fielderId === bowlerId) succeeds
+  const caughtAndBowled = setupMockTransaction({ memberships: allMemberships });
+  await createScoreEvent({
+    inningsId: INNINGS_ID,
+    runsOffBat: 0,
+    extras: 0,
+    completedRuns: 0,
+    dismissedPlayerId: BATTER_1,
+    dismissalType: "CAUGHT",
+    incomingBatterId: BATTER_3,
+    fielderId: BOWLER_1,
+  });
+  assert.equal(caughtAndBowled.createdEvents[0]?.fielderId, BOWLER_1);
+  assert.equal(caughtAndBowled.createdEvents[0]?.assistFielderId, null);
+
+  // Substitute fielder (active bowling squad member) allowed on CAUGHT
+  const subCaught = setupMockTransaction({ memberships: allMemberships });
+  await createScoreEvent({
+    inningsId: INNINGS_ID,
+    runsOffBat: 0,
+    extras: 0,
+    completedRuns: 0,
+    dismissedPlayerId: BATTER_1,
+    dismissalType: "CAUGHT",
+    incomingBatterId: BATTER_3,
+    fielderId: SUB_FIELDER,
+  });
+  assert.equal(subCaught.createdEvents[0]?.fielderId, SUB_FIELDER);
+
+  // STUMPED rejects bowler as fielder
+  await assert.rejects(
+    () =>
+      createScoreEvent({
+        inningsId: INNINGS_ID,
+        runsOffBat: 0,
+        extras: 0,
+        completedRuns: 0,
+        dismissedPlayerId: BATTER_1,
+        dismissalType: "STUMPED",
+        incomingBatterId: BATTER_3,
+        fielderId: BOWLER_1,
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 400,
+  );
+
+  // STUMPED succeeds with another bowling-team player
+  const stumped = setupMockTransaction({ memberships: allMemberships });
+  await createScoreEvent({
+    inningsId: INNINGS_ID,
+    runsOffBat: 0,
+    extras: 0,
+    completedRuns: 0,
+    dismissedPlayerId: BATTER_1,
+    dismissalType: "STUMPED",
+    incomingBatterId: BATTER_3,
+    fielderId: BOWLER_2,
+  });
+  assert.equal(stumped.createdEvents[0]?.fielderId, BOWLER_2);
+
+  // RUN_OUT: assistFielderId requires fielderId, and fielders must differ
+  await assert.rejects(
+    () =>
+      createScoreEvent({
+        inningsId: INNINGS_ID,
+        runsOffBat: 0,
+        extras: 0,
+        completedRuns: 0,
+        dismissedPlayerId: BATTER_1,
+        dismissalType: "RUN_OUT",
+        incomingBatterId: BATTER_3,
+        assistFielderId: SUB_FIELDER,
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 400,
+  );
+
+  await assert.rejects(
+    () =>
+      createScoreEvent({
+        inningsId: INNINGS_ID,
+        runsOffBat: 0,
+        extras: 0,
+        completedRuns: 0,
+        dismissedPlayerId: BATTER_1,
+        dismissalType: "RUN_OUT",
+        incomingBatterId: BATTER_3,
+        fielderId: BOWLER_2,
+        assistFielderId: BOWLER_2,
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 400,
+  );
+
+  // RUN_OUT with both fielderId and assistFielderId succeeds
+  const runOut = setupMockTransaction({ memberships: allMemberships });
+  await createScoreEvent({
+    inningsId: INNINGS_ID,
+    runsOffBat: 1,
+    extras: 0,
+    completedRuns: 1,
+    dismissedPlayerId: BATTER_2,
+    dismissalType: "RUN_OUT",
+    incomingBatterId: BATTER_3,
+    fielderId: BOWLER_2,
+    assistFielderId: SUB_FIELDER,
+  });
+  assert.equal(runOut.createdEvents[0]?.fielderId, BOWLER_2);
+  assert.equal(runOut.createdEvents[0]?.assistFielderId, SUB_FIELDER);
+
+  // BOWLED and PENALTY_RUNS reject fielderId
+  await assert.rejects(
+    () =>
+      createScoreEvent({
+        inningsId: INNINGS_ID,
+        runsOffBat: 0,
+        extras: 0,
+        completedRuns: 0,
+        dismissedPlayerId: BATTER_1,
+        dismissalType: "BOWLED",
+        incomingBatterId: BATTER_3,
+        fielderId: BOWLER_2,
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 400,
+  );
+
+  await assert.rejects(
+    () =>
+      createScoreEvent({
+        inningsId: INNINGS_ID,
+        runsOffBat: 0,
+        extras: 5,
+        extraType: "PENALTY",
+        eventType: "PENALTY_RUNS",
+        fielderId: BOWLER_2,
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 400,
+  );
+});

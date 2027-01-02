@@ -1724,8 +1724,8 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
   );
   assert.equal(returnBatterRes.status, 200);
 
-  // Failed transaction inside createScoreEvent leaves no ScoreEvent or Innings change
-  const failedScoreRes = await request("POST", "/api/score-events", {
+  // Stage 3G: Fielder rules on dismissals (CAUGHT, STUMPED, substitute fielder)
+  const caughtNoFielderRes = await request("POST", "/api/score-events", {
     token: adminToken,
     body: {
       inningsId: cricketInningsId,
@@ -1734,6 +1734,68 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
       completedRuns: 0,
       dismissedPlayerId: player1Id,
       dismissalType: "CAUGHT",
+      incomingBatterId: extraBatterId,
+    },
+  });
+  assert.equal(caughtNoFielderRes.status, 400);
+
+  const stumpedByBowlerRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: cricketInningsId,
+      runsOffBat: 0,
+      extras: 0,
+      completedRuns: 0,
+      dismissedPlayerId: player1Id,
+      dismissalType: "STUMPED",
+      incomingBatterId: extraBatterId,
+      fielderId: player3Id, // current bowler cannot stump
+    },
+  });
+  assert.equal(stumpedByBowlerRes.status, 400);
+
+  const stumpedBySubRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: cricketInningsId,
+      runsOffBat: 0,
+      extras: 0,
+      completedRuns: 0,
+      dismissedPlayerId: player1Id,
+      dismissalType: "STUMPED",
+      incomingBatterId: extraBatterId,
+      fielderId: player5Id, // sub not in bowling XI cannot stump
+    },
+  });
+  assert.equal(stumpedBySubRes.status, 400);
+
+  const caughtBySubRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: cricketInningsId,
+      runsOffBat: 0,
+      extras: 0,
+      completedRuns: 0,
+      dismissedPlayerId: player1Id,
+      dismissalType: "CAUGHT",
+      incomingBatterId: extraBatterId,
+      fielderId: player5Id, // active bowling-team sub allowed for CAUGHT
+    },
+  });
+  assert.equal(caughtBySubRes.status, 201);
+  assert.equal(caughtBySubRes.json.data.scoreEvent.fielderId, player5Id);
+
+  // Failed transaction inside createScoreEvent leaves no ScoreEvent or Innings change
+  const failedScoreRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: cricketInningsId,
+      runsOffBat: 0,
+      extras: 0,
+      completedRuns: 0,
+      dismissedPlayerId: extraBatterId,
+      dismissalType: "CAUGHT",
+      fielderId: player4Id,
       incomingBatterId: player3Id, // bowling team player cannot bat
     },
   });
@@ -1742,15 +1804,15 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
   const eventsAfterFailure = await prisma.scoreEvent.findMany({
     where: { inningsId: cricketInningsId },
   });
-  assert.equal(eventsAfterFailure.length, 2);
+  assert.equal(eventsAfterFailure.length, 3);
 
   const inningsAfterFailure = await prisma.innings.findUnique({
     where: { id: cricketInningsId },
   });
   assert.equal(inningsAfterFailure?.totalRuns, 4);
-  assert.equal(inningsAfterFailure?.totalBalls, 1);
-  assert.equal(inningsAfterFailure?.wickets, 0);
-  assert.equal(inningsAfterFailure?.currentStrikerId, player1Id);
+  assert.equal(inningsAfterFailure?.totalBalls, 2);
+  assert.equal(inningsAfterFailure?.wickets, 1);
+  assert.equal(inningsAfterFailure?.currentStrikerId, extraBatterId);
   assert.equal(inningsAfterFailure?.currentNonStrikerId, player2Id);
 
   // Stage 3C: Max 2 innings, innings 2 rules, target, chase completion, and result lock

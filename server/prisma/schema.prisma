@@ -170,6 +170,8 @@ model User {
   nonStrikerEvents ScoreEvent[] @relation("NonStriker")
   bowlingEvents    ScoreEvent[] @relation("Bowler")
   dismissals       ScoreEvent[] @relation("DismissedPlayer")
+  fieldingEvents   ScoreEvent[] @relation("ScoreEventFielder")
+  assistFieldingEvents ScoreEvent[] @relation("ScoreEventAssistFielder")
 
   currentStrikerInnings    Innings[] @relation("CurrentStriker")
   currentNonStrikerInnings Innings[] @relation("CurrentNonStriker")
@@ -450,6 +452,8 @@ model ScoreEvent {
   isLegalDelivery   Boolean        @default(true)
   dismissedPlayerId String?        @db.Uuid
   dismissalType     DismissalType?
+  fielderId         String?        @db.Uuid
+  assistFielderId   String?        @db.Uuid
   createdAt         DateTime       @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime       @updatedAt @db.Timestamptz(3)
   completedRuns Int @default(0)
@@ -461,6 +465,8 @@ model ScoreEvent {
   nonStriker      User?  @relation("NonStriker", fields: [nonStrikerId], references: [id], onDelete: Restrict)
   bowler          User? @relation("Bowler", fields: [bowlerId], references: [id], onDelete: Restrict)
   dismissedPlayer User? @relation("DismissedPlayer", fields: [dismissedPlayerId], references: [id], onDelete: Restrict)
+  fielder         User? @relation("ScoreEventFielder", fields: [fielderId], references: [id], onDelete: Restrict)
+  assistFielder   User? @relation("ScoreEventAssistFielder", fields: [assistFielderId], references: [id], onDelete: Restrict)
 
   revisions ScoreEventRevision[]
 

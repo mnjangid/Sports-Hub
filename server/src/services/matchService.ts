@@ -694,6 +694,8 @@ export async function setMatchPlayingXI(
                   { nonStrikerId: { in: removedIds } },
                   { bowlerId: { in: removedIds } },
                   { dismissedPlayerId: { in: removedIds } },
+                  { fielderId: { in: removedIds } },
+                  { assistFielderId: { in: removedIds } },
                 ],
               },
               select: { id: true },
@@ -702,7 +704,7 @@ export async function setMatchPlayingXI(
             if (participatedEvent) {
               throw new AppError(
                 409,
-                "Cannot remove a player who has already batted or bowled in this match.",
+                "Cannot remove a player who has already participated in this match.",
               );
             }
           }

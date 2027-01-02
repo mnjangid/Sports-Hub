@@ -126,6 +126,25 @@ test("1. Sets playing XI with exact playersPerSide, distinct active members, and
   );
 });
 
+test("4. Blocks removing a player recorded as a fielder after play starts (409)", async () => {
+  setupPlayingXITx({
+    playersPerSide: 3,
+    existingLineup: [P1, P2, P3],
+    startedInnings: true,
+    activeInPair: false,
+    participatedEvent: true,
+  });
+
+  await assert.rejects(
+    () =>
+      setMatchPlayingXI(MATCH_ID, USER_ID, {
+        teamId: TEAM_A_ID,
+        playerIds: [P1, P2, P4],
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 409,
+  );
+});
+
 test("2. After start, allows swapping unused player, but blocks removing player who batted/bowled or is in current pair (409)", async () => {
   // Unused player P3 swapped for P4 -> succeeds
   const { getLineup } = setupPlayingXITx({
@@ -194,5 +213,24 @@ test("3. validatePlayersInMatchLineupIfConfigured enforces XI when set and allow
         { matchId: MATCH_ID, teamId: TEAM_A_ID, playerIds: [P1, P4], roleLabel: "Batters" },
       ),
     (err: unknown) => err instanceof AppError && err.statusCode === 400,
+  );
+});
+
+test("4. Blocks removing a player recorded as a fielder after play starts (409)", async () => {
+  setupPlayingXITx({
+    playersPerSide: 3,
+    existingLineup: [P1, P2, P3],
+    startedInnings: true,
+    activeInPair: false,
+    participatedEvent: true,
+  });
+
+  await assert.rejects(
+    () =>
+      setMatchPlayingXI(MATCH_ID, USER_ID, {
+        teamId: TEAM_A_ID,
+        playerIds: [P1, P2, P4],
+      }),
+    (err: unknown) => err instanceof AppError && err.statusCode === 409,
   );
 });

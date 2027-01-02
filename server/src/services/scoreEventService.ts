@@ -38,6 +38,8 @@ interface CreateScoreEventInput {
   dismissedPlayerId?: string | null;
   dismissalType?: DismissalType | null;
   incomingBatterId?: string | null;
+  fielderId?: string | null;
+  assistFielderId?: string | null;
 }
 
 interface UpdateScoreEventInput {
@@ -474,6 +476,8 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
     dismissedPlayerId = null,
     dismissalType = null,
     incomingBatterId = null,
+    fielderId = null,
+    assistFielderId = null,
   } = input;
 
   const validInningsId = requireValidUuid(inningsId, "inningsId");
@@ -529,6 +533,49 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
 
   if (!dismissedPlayerId && incomingBatterId) {
     throw new AppError(400, "Incoming batter cannot be provided without a dismissal.");
+  }
+
+  if (fielderId) requireValidUuid(fielderId, "fielderId");
+  if (assistFielderId) requireValidUuid(assistFielderId, "assistFielderId");
+
+  if (assistFielderId && !fielderId) {
+    throw new AppError(400, "assistFielderId requires fielderId.");
+  }
+
+  if (fielderId && assistFielderId && fielderId === assistFielderId) {
+    throw new AppError(
+      400,
+      "fielderId and assistFielderId must be different players.",
+    );
+  }
+
+  if (eventType !== "DELIVERY" || !dismissalType) {
+    if (fielderId || assistFielderId) {
+      throw new AppError(
+        400,
+        "Fielder details are only allowed on caught, stumped, or run-out dismissals.",
+      );
+    }
+  } else if (dismissalType === "CAUGHT" || dismissalType === "STUMPED") {
+    if (!fielderId) {
+      throw new AppError(
+        400,
+        "fielderId is required for caught and stumped dismissals.",
+      );
+    }
+    if (assistFielderId) {
+      throw new AppError(
+        400,
+        "assistFielderId is only allowed for run-out dismissals.",
+      );
+    }
+  } else if (dismissalType !== "RUN_OUT") {
+    if (fielderId || assistFielderId) {
+      throw new AppError(
+        400,
+        "Fielder details are not allowed for this dismissal type.",
+      );
+    }
   }
 
   // 2. Validate penalty runs
@@ -829,6 +876,12 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
           if (incomingBatterId) {
             playerIdsToCheck.push(incomingBatterId);
           }
+          if (fielderId) {
+            playerIdsToCheck.push(fielderId);
+          }
+          if (assistFielderId) {
+            playerIdsToCheck.push(assistFielderId);
+          }
 
           const memberships = await tx.teamMembership.findMany({
             where: {
@@ -877,6 +930,34 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
             playerIds: [currentBowlerId],
             roleLabel: "Bowler",
           });
+
+          if (fielderId) {
+            if (dismissalType === "STUMPED" && fielderId === currentBowlerId) {
+              throw new AppError(
+                400,
+                "Stumped fielder cannot be the bowler.",
+              );
+            }
+
+            if (
+              !isActiveMember(fielderId, bowlingTeamId) ||
+              (assistFielderId && !isActiveMember(assistFielderId, bowlingTeamId))
+            ) {
+              throw new AppError(
+                400,
+                "Fielders must be active members of the bowling team in this tournament sport.",
+              );
+            }
+
+            if (dismissalType === "STUMPED") {
+              await validatePlayersInMatchLineupIfConfigured(tx, {
+                matchId: innings.matchId,
+                teamId: bowlingTeamId,
+                playerIds: [fielderId],
+                roleLabel: "Stumped fielder",
+              });
+            }
+          }
 
           await validateBowlerEligibilityForInnings(tx, {
             inningsId,
@@ -949,6 +1030,8 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
 
             dismissedPlayerId,
             dismissalType,
+            fielderId: eventType === "DELIVERY" ? fielderId : null,
+            assistFielderId: eventType === "DELIVERY" ? assistFielderId : null,
           },
         });
 
