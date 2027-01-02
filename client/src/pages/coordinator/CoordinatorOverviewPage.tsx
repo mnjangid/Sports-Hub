@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useAppSelector } from "../../store/hooks";
 
@@ -25,219 +26,127 @@ interface DashboardActivityItem {
   timeAgo: string;
 }
 
+const FOCUS = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
+const BUTTON = `inline-flex h-9 items-center justify-center whitespace-nowrap rounded-lg px-3.5 text-[13px] font-bold transition-colors ${FOCUS}`;
+const PRIMARY = `${BUTTON} bg-primary text-white hover:opacity-90`;
+const SECONDARY = `${BUTTON} bg-white text-ink hover:text-primary`;
+
 export default function CoordinatorOverviewPage() {
   const { user } = useAppSelector((state) => state.auth);
   const firstName = user?.fullName?.split(" ")[0] ?? "Coordinator";
 
-  const totalTeams = 0;
-  const totalPlayers = 0;
+  const totalTeams: number = 0;
+  const totalPlayers: number = 0;
   const upcomingMatches: DashboardMatchItem[] = [];
   const liveMatches: DashboardMatchItem[] = [];
   const recentActivity: DashboardActivityItem[] = [];
 
-  const summaryCards = [
-    { label: "Total Teams", value: totalTeams, note: "No teams loaded yet" },
-    { label: "Total Players", value: totalPlayers, note: "No players loaded yet" },
-    { label: "Upcoming Matches", value: upcomingMatches.length, note: "No scheduled fixtures" },
-    { label: "Live Matches", value: liveMatches.length, note: "None in progress", live: liveMatches.length > 0 },
-  ];
+  const [view, setView] = useState<"live" | "upcoming">(liveMatches.length ? "live" : "upcoming");
+  const matches = view === "live" ? liveMatches : upcomingMatches;
 
-  const quickActions = [
-    { label: "Create Match", to: "/coordinator/create-match", primary: true },
-    { label: "Schedule Match", to: "/coordinator/create-match" },
-    { label: "Open Live Scoring", to: "/coordinator/live-scoring" },
-    { label: "Manage Teams & Players", to: "/coordinator/teams" },
+  const stats = [
+    { name: "Teams", value: totalTeams, to: "/coordinator/teams" },
+    { name: "Players", value: totalPlayers, to: "/coordinator/teams" },
+    { name: "Upcoming matches", value: upcomingMatches.length, to: "/coordinator/matches" },
+    { name: "Live matches", value: liveMatches.length, to: "/coordinator/live-scoring" },
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="space-y-4">
+      <header className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
         <div>
-          <h1 className="font-display text-[30px] font-extrabold tracking-tight text-ink max-md:text-[25px]">
-            Welcome back, {firstName}
-          </h1>
-          <p className="mt-1 text-secondary">
-            Manage cricket fixtures, squads, and ball-by-ball live scoring.
-          </p>
+          <h1 className="font-display text-[clamp(22px,3.5vw,30px)] font-extrabold tracking-tight text-ink">Welcome back, {firstName}</h1>
+          <p className="text-sm text-secondary">Fixtures, squads and ball-by-ball scoring.</p>
         </div>
-        {liveMatches.length > 0 && (
-          <Link
-            to="/coordinator/live-scoring"
-            className="inline-flex items-center gap-2 rounded-full border border-line bg-white px-3.5 py-2 text-[13.5px] font-bold text-ink transition hover:bg-subtle"
-          >
-            <span className="dash-live-dot h-2 w-2 rounded-full bg-live" />
-            {liveMatches.length} live match in progress
+        <nav aria-label="Quick actions" className="flex flex-wrap gap-2">
+          <Link to="/coordinator/teams" className={SECONDARY}>Teams &amp; players</Link>
+          <Link to="/coordinator/live-scoring" className={SECONDARY}>
+            {liveMatches.length > 0 && <span className="dash-live-dot mr-2 h-2 w-2 rounded-full bg-live" />}
+            Live scoring
           </Link>
-        )}
-      </div>
+          <Link to="/coordinator/create-match" className={PRIMARY}>Create match</Link>
+        </nav>
+      </header>
 
-      {/* Summary Cards */}
-      <section className="grid grid-cols-4 gap-4 max-lg:grid-cols-2 max-sm:grid-cols-1">
-        {summaryCards.map((item) => (
-          <div
-            key={item.label}
-            className="rounded-2xl border border-line bg-white p-5"
-          >
-            <p className="text-xs font-extrabold uppercase tracking-[.08em] text-muted">
-              {item.label}
-            </p>
-            <p className="mt-2 font-display text-3xl font-extrabold text-ink">
-              {item.value}
-            </p>
-            <p className={`mt-1 text-xs font-semibold ${item.live ? "text-live" : "text-secondary"}`}>
-              {item.note}
-            </p>
-          </div>
+      <section aria-label="Summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {stats.map((s) => (
+          <Link key={s.name} to={s.to} className={`rounded-2xl bg-white p-4 transition-colors hover:bg-soft ${FOCUS}`}>
+            <p className="text-[13px] font-semibold text-secondary">{s.name}</p>
+            <p className="mt-1 font-display text-3xl font-extrabold tabular-nums text-ink">{s.value}</p>
+          </Link>
         ))}
       </section>
 
-      {/* Quick Actions */}
-      <section className="rounded-2xl border border-line bg-white p-[22px]">
-        <h2 className="mb-3.5 font-display text-base font-bold text-ink">
-          Quick actions
-        </h2>
-        <div className="flex flex-wrap gap-2.5">
-          {quickActions.map((action) => (
-            <Link
-              key={action.label}
-              to={action.to}
-              className={`btn !px-4 !py-2.5 !text-sm ${
-                action.primary ? "btn-primary" : "btn-outline"
-              }`}
-            >
-              {action.label}
-            </Link>
-          ))}
-        </div>
-      </section>
-
-      <div className="grid grid-cols-[1.55fr_1fr] gap-[18px] max-lg:grid-cols-1">
-        <div className="space-y-[18px]">
-          {/* Live Matches Highlight */}
-          <section className="rounded-2xl border border-line bg-white p-[22px]">
-            <div className="mb-3.5 flex items-center justify-between gap-2">
-              <h2 className="font-display text-base font-bold text-ink">
-                Live matches
-              </h2>
-              <Link
-                to="/coordinator/matches"
-                className="text-xs font-bold text-primary hover:text-primary-hover"
-              >
-                View all matches &rarr;
-              </Link>
-            </div>
-
-            {liveMatches.length === 0 ? (
-              <p className="text-sm text-secondary">
-                No cricket matches are live right now.
-              </p>
-            ) : (
-              <div className="space-y-3">
-                {liveMatches.map((m) => (
-                  <div
-                    key={m.id}
-                    className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-line bg-subtle p-4"
-                  >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="chip chip-live">● LIVE</span>
-                        <span className="text-xs font-semibold text-secondary">
-                          {m.tournamentName}
-                        </span>
-                      </div>
-                      <p className="mt-2 font-display text-base font-bold text-ink">
-                        {m.teamAName} vs {m.teamBName}
-                      </p>
-                      {m.scoreSummary && (
-                        <p className="mt-0.5 text-sm font-semibold text-body">
-                          {m.scoreSummary.battingTeamName}:{" "}
-                          <span className="font-display text-ink">
-                            {m.scoreSummary.runs}/{m.scoreSummary.wickets}
-                          </span>{" "}
-                          ({m.scoreSummary.overs} ov) · {m.venue}
-                        </p>
-                      )}
-                    </div>
-                    <Link
-                      to={`/coordinator/live-scoring?matchId=${m.id}`}
-                      className="btn btn-primary !px-4 !py-2.5 !text-sm"
-                    >
-                      Open Live Scoring
-                    </Link>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          {/* Upcoming Matches */}
-          <section className="rounded-2xl border border-line bg-white p-[22px]">
-            <h2 className="mb-3.5 font-display text-base font-bold text-ink">
-              Upcoming matches
-            </h2>
-            {upcomingMatches.length === 0 ? (
-              <p className="text-sm text-secondary">
-                No upcoming matches scheduled. Create a match to add a fixture.
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[520px] text-left text-sm">
-                  <thead>
-                    <tr className="border-b border-line text-xs font-extrabold uppercase tracking-wider text-muted">
-                      <th className="pb-2.5 pr-3">Teams</th>
-                      <th className="pb-2.5 pr-3">Date &amp; Time</th>
-                      <th className="pb-2.5 pr-3">Venue</th>
-                      <th className="pb-2.5">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {upcomingMatches.map((m) => (
-                      <tr key={m.id} className="border-b border-line last:border-0">
-                        <td className="py-3 pr-3">
-                          <span className="block font-bold text-ink">
-                            {m.teamAName} vs {m.teamBName}
-                          </span>
-                          <span className="text-xs text-secondary">
-                            {m.tournamentName}
-                          </span>
-                        </td>
-                        <td className="py-3 pr-3 text-body">
-                          {m.scheduledDate} · {m.scheduledTime}
-                        </td>
-                        <td className="py-3 pr-3 text-secondary">{m.venue}</td>
-                        <td className="py-3">
-                          <span className="chip">{m.status}</span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        </div>
-
-        {/* Recent Activity */}
-        <section className="rounded-2xl border border-line bg-white p-[22px] self-start">
-          <h2 className="mb-3.5 font-display text-base font-bold text-ink">
-            Recent activity
-          </h2>
-          {recentActivity.length === 0 ? (
-            <p className="text-sm text-secondary">
-              No recent coordinator activity yet.
-            </p>
-          ) : (
-            <div className="divide-y divide-line">
-              {recentActivity.map((act) => (
-                <div key={act.id} className="py-3 first:pt-0 last:pb-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-bold text-ink">{act.title}</p>
-                    <span className="text-xs text-muted">{act.timeAgo}</span>
-                  </div>
-                  <p className="mt-0.5 text-sm text-secondary">{act.detail}</p>
-                </div>
+      <div className="grid items-start gap-4 lg:grid-cols-[1.6fr_1fr]">
+        <section className="min-w-0 rounded-2xl bg-white p-4 sm:p-5">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div role="group" aria-label="Match list" className="relative grid grid-cols-2 rounded-lg bg-subtle p-0.5">
+              <span aria-hidden className={`absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-white transition-transform duration-300 ease-out motion-reduce:transition-none ${view === "live" ? "translate-x-full" : ""}`} />
+              {(["upcoming", "live"] as const).map((v) => (
+                <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={`relative h-8 cursor-pointer rounded-md px-4 text-[13px] font-bold capitalize transition-colors duration-300 ${FOCUS} ${view === v ? "text-ink" : "text-secondary"}`}>
+                  {v}
+                </button>
               ))}
             </div>
+            <Link to="/coordinator/matches" className={`rounded text-[13px] font-bold text-primary hover:underline ${FOCUS}`}>View all →</Link>
+          </div>
+
+          <style>{`
+            @media (prefers-reduced-motion: no-preference) {
+              .match-view { animation: match-in .3s ease-out; }
+            }
+            @keyframes match-in { from { opacity: 0; transform: translateY(6px); } }
+          `}</style>
+          <div key={view} className="match-view">
+          {matches.length === 0 ? (
+            <div className="py-10 text-center">
+              <p className="text-sm font-bold text-ink">{view === "live" ? "No live matches right now" : "No upcoming matches"}</p>
+              <p className="mt-1 text-sm text-secondary">
+                {view === "live" ? "Matches appear here once scoring starts." : "Create a match to add a fixture."}
+              </p>
+              {view === "upcoming" && <Link to="/coordinator/create-match" className={`${PRIMARY} mt-3`}>Create match</Link>}
+            </div>
+          ) : (
+            <ul className="divide-y divide-line">
+              {matches.map((m) => (
+                <li key={m.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <p className="break-words text-sm font-bold text-ink">{m.teamAName} vs {m.teamBName}</p>
+                    <p className="text-xs text-secondary">{m.tournamentName} · {m.venue}</p>
+                    <p className="text-xs text-secondary">
+                      {view === "live" && m.scoreSummary
+                        ? `${m.scoreSummary.battingTeamName}: ${m.scoreSummary.runs}/${m.scoreSummary.wickets} (${m.scoreSummary.overs} ov)`
+                        : `${m.scheduledDate} · ${m.scheduledTime}`}
+                    </p>
+                  </div>
+                  {view === "live" ? (
+                    <Link to={`/coordinator/live-scoring?matchId=${m.id}`} className={PRIMARY}>Score</Link>
+                  ) : (
+                    <span className="rounded-md bg-soft px-2 py-0.5 text-xs font-bold text-primary">{m.status}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          </div>
+        </section>
+
+        <section className="min-w-0 rounded-2xl bg-white p-4 sm:p-5">
+          <h2 className="mb-2 font-display text-base font-bold text-ink">Recent activity</h2>
+          {recentActivity.length === 0 ? (
+            <p className="py-10 text-center text-sm text-secondary">Your actions will show up here.</p>
+          ) : (
+            <ul className="divide-y divide-line">
+              {recentActivity.map((act) => (
+                <li key={act.id} className="py-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-sm font-bold text-ink">{act.title}</p>
+                    <span className="shrink-0 text-xs text-muted">{act.timeAgo}</span>
+                  </div>
+                  <p className="text-sm text-secondary">{act.detail}</p>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
       </div>

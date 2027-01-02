@@ -8,8 +8,7 @@ import PublicOnlyRoute from "./components/auth/PublicOnlyRoute";
 import RoleRoute from "./components/auth/RoleRoute";
 import HomePage from "./pages/HomePage";
 import LivePage from "./pages/LivePage";
-import LoginPage from "./pages/LoginPage";
-import RegisterPage from "./pages/RegisterPage";
+import AuthPage from "./pages/AuthPage";
 import SelectRolePage from "./pages/SelectRolePage";
 import WorkspacePlaceholderPage from "./pages/WorkspacePlaceholderPage";
 import StudentDashboardPage from "./pages/StudentDashboardPage";
@@ -30,6 +29,7 @@ import AdminDashboardPage from "./pages/admin/AdminDashboardPage";
 import AdminTournamentsPage from "./pages/admin/AdminTournamentsPage";
 import AdminCoordinatorsPage from "./pages/admin/AdminCoordinatorsPage";
 import ContactPage from "./pages/ContactPage.tsx";
+import AdminControlPanelPage from "./pages/admin/AdminControlPanelPage.tsx";
 
 function Shell() {
   useLenis();
@@ -51,8 +51,8 @@ function Shell() {
         <Route path="/contact" element={<ContactPage />} />
 
         <Route element={<PublicOnlyRoute />}>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/login" element={<AuthPage />} />
+          <Route path="/register" element={<AuthPage />} />
         </Route>
 
         <Route element={<ProtectedRoute />}>
@@ -83,6 +83,7 @@ function Shell() {
               <Route index element={<AdminDashboardPage />} />
               <Route path="tournaments" element={<AdminTournamentsPage />} />
               <Route path="coordinators" element={<AdminCoordinatorsPage />} />
+              <Route path="control-panel" element={<AdminControlPanelPage />} />
             </Route>
           </Route>
 
