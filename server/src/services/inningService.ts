@@ -506,6 +506,7 @@ export async function updateBattingPair(
           where: {
             inningsId: id,
             dismissedPlayerId: { in: [strikerId, nonStrikerId] },
+            eventType: { not: "RETIRED_HURT" },
           },
           select: { dismissedPlayerId: true },
         });
@@ -552,6 +553,209 @@ export async function updateBattingPair(
   });
 
   return result.updatedInnings;
+}
+
+export interface RetireHurtInput {
+  retiredBatterId: string;
+  replacementBatterId: string;
+  expectedStrikerId: string | null;
+  expectedNonStrikerId: string | null;
+}
+
+export async function retireHurtBatter(
+  id: string,
+  updatedBy: string,
+  input: RetireHurtInput,
+) {
+  const {
+    retiredBatterId,
+    replacementBatterId,
+    expectedStrikerId,
+    expectedNonStrikerId,
+  } = input;
+
+  if (retiredBatterId === replacementBatterId) {
+    throw new AppError(
+      400,
+      "Retired batter and replacement batter must be different players.",
+    );
+  }
+
+  const result = await withSerializationRetry(() =>
+    prisma.$transaction(
+      async (tx) => {
+        const innings = await tx.innings.findUnique({
+          where: { id },
+          include: {
+            match: {
+              select: {
+                id: true,
+                status: true,
+                tournamentSportId: true,
+              },
+            },
+          },
+        });
+
+        if (!innings) {
+          throw new AppError(404, "Innings not found.");
+        }
+
+        if (innings.status !== "IN_PROGRESS") {
+          throw new AppError(409, "Innings is not in progress.");
+        }
+
+        if (innings.match.status !== "LIVE") {
+          throw new AppError(409, "Match is not live.");
+        }
+
+        if (
+          innings.currentStrikerId !== expectedStrikerId ||
+          innings.currentNonStrikerId !== expectedNonStrikerId
+        ) {
+          throw new AppError(
+            409,
+            "Current batting pair has changed. Please refresh and try again.",
+          );
+        }
+
+        if (!innings.currentStrikerId || !innings.currentNonStrikerId) {
+          throw new AppError(
+            409,
+            "Current batting pair has not been set for this innings.",
+          );
+        }
+
+        if (
+          retiredBatterId !== innings.currentStrikerId &&
+          retiredBatterId !== innings.currentNonStrikerId
+        ) {
+          throw new AppError(
+            400,
+            "Retired batter must be one of the current batters.",
+          );
+        }
+
+        if (
+          [innings.currentStrikerId, innings.currentNonStrikerId].includes(
+            replacementBatterId,
+          )
+        ) {
+          throw new AppError(
+            400,
+            "Replacement batter must be different from the current batters.",
+          );
+        }
+
+        const membership = await tx.teamMembership.findFirst({
+          where: {
+            userId: replacementBatterId,
+            teamId: innings.battingTeamId,
+            tournamentSportId: innings.match.tournamentSportId,
+            status: "ACTIVE",
+          },
+          select: { userId: true },
+        });
+
+        if (!membership) {
+          throw new AppError(
+            400,
+            "Replacement batter must be an active member of the batting team.",
+          );
+        }
+
+        const previousDismissal = await tx.scoreEvent.findFirst({
+          where: {
+            inningsId: id,
+            dismissedPlayerId: replacementBatterId,
+            eventType: { not: "RETIRED_HURT" },
+          },
+          select: { dismissedPlayerId: true },
+        });
+
+        if (previousDismissal) {
+          throw new AppError(
+            409,
+            "Replacement batter has already been dismissed in this innings.",
+          );
+        }
+
+        const nextStrikerId =
+          retiredBatterId === innings.currentStrikerId
+            ? replacementBatterId
+            : innings.currentStrikerId;
+        const nextNonStrikerId =
+          retiredBatterId === innings.currentNonStrikerId
+            ? replacementBatterId
+            : innings.currentNonStrikerId;
+
+        const lastEvent = await tx.scoreEvent.aggregate({
+          where: { inningsId: id },
+          _max: { sequenceNumber: true },
+        });
+        const sequenceNumber = (lastEvent._max.sequenceNumber ?? 0) + 1;
+
+        const scoreEvent = await tx.scoreEvent.create({
+          data: {
+            inningsId: id,
+            sequenceNumber,
+            strikerId: nextStrikerId,
+            nonStrikerId: nextNonStrikerId,
+            bowlerId: null,
+            runsOffBat: 0,
+            extras: 0,
+            completedRuns: 0,
+            battersCrossed: false,
+            extraType: null,
+            eventType: "RETIRED_HURT",
+            isLegalDelivery: false,
+            dismissedPlayerId: retiredBatterId,
+            dismissalType: null,
+          },
+        });
+
+        const updatedInnings = await tx.innings.update({
+          where: { id },
+          data: {
+            currentStrikerId: nextStrikerId,
+            currentNonStrikerId: nextNonStrikerId,
+          },
+        });
+
+        return {
+          updatedInnings,
+          scoreEvent,
+          matchId: innings.matchId,
+          oldPair: {
+            strikerId: innings.currentStrikerId,
+            nonStrikerId: innings.currentNonStrikerId,
+          },
+          newPair: {
+            strikerId: nextStrikerId,
+            nonStrikerId: nextNonStrikerId,
+          },
+        };
+      },
+      {
+        isolationLevel: "Serializable",
+      },
+    ),
+  );
+
+  logger.info("Batter retired hurt", {
+    inningsId: id,
+    matchId: result.matchId,
+    updatedBy,
+    retiredBatterId,
+    replacementBatterId,
+    oldPair: result.oldPair,
+    newPair: result.newPair,
+  });
+
+  return {
+    innings: result.updatedInnings,
+    scoreEvent: result.scoreEvent,
+  };
 }
 
 export interface UpdateBowlerInput {

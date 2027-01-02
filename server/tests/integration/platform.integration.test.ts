@@ -1555,6 +1555,64 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
   });
   assert.equal(scoreRes.status, 201);
 
+  // Stage 3D: Retired hurt on innings 1, stale check, replacement at retired end, and return via batting-pair
+  const extraBatterRes = await request("POST", "/api/auth/register", {
+    body: {
+      fullName: "Sub Batter",
+      email: "sub.batter@mbm.test",
+      password: "Password123!",
+      universityId: univ.id,
+    },
+  });
+  assert.equal(extraBatterRes.status, 201);
+  const extraBatterId = extraBatterRes.json.data.user.id as string;
+
+  const addExtraBatterRes = await request("POST", "/api/team-memberships", {
+    token: adminToken,
+    body: {
+      teamId: cTeam2Id,
+      userId: extraBatterId,
+      teamRole: "MEMBER",
+    },
+  });
+  assert.equal(addExtraBatterRes.status, 201);
+
+  const retireHurtRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}/retired-hurt`,
+    {
+      token: adminToken,
+      body: {
+        retiredBatterId: player1Id,
+        replacementBatterId: extraBatterId,
+        expectedStrikerId: player1Id,
+        expectedNonStrikerId: player2Id,
+      },
+    },
+  );
+  assert.equal(retireHurtRes.status, 200);
+  assert.equal(retireHurtRes.json.data.innings.currentStrikerId, extraBatterId);
+  assert.equal(retireHurtRes.json.data.innings.currentNonStrikerId, player2Id);
+  assert.equal(retireHurtRes.json.data.innings.wickets, 0);
+  assert.equal(retireHurtRes.json.data.innings.totalBalls, 1);
+  assert.equal(retireHurtRes.json.data.scoreEvent.eventType, "RETIRED_HURT");
+
+  // Retired-hurt batter (player1Id) can return later via batting-pair
+  const returnBatterRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}/batting-pair`,
+    {
+      token: adminToken,
+      body: {
+        strikerId: player1Id,
+        nonStrikerId: player2Id,
+        expectedStrikerId: extraBatterId,
+        expectedNonStrikerId: player2Id,
+      },
+    },
+  );
+  assert.equal(returnBatterRes.status, 200);
+
   // Failed transaction inside createScoreEvent leaves no ScoreEvent or Innings change
   const failedScoreRes = await request("POST", "/api/score-events", {
     token: adminToken,
@@ -1573,7 +1631,7 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
   const eventsAfterFailure = await prisma.scoreEvent.findMany({
     where: { inningsId: cricketInningsId },
   });
-  assert.equal(eventsAfterFailure.length, 1);
+  assert.equal(eventsAfterFailure.length, 2);
 
   const inningsAfterFailure = await prisma.innings.findUnique({
     where: { id: cricketInningsId },

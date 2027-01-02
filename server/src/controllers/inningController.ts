@@ -476,3 +476,70 @@ export async function updateBowler(
   }
 }
 
+export async function retireHurt(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const id = requireValidUuid(req.params.id, "id");
+    const authUser = res.locals.authUser;
+
+    if (!authUser?.userId) {
+      throw new AppError(401, "Authentication required.");
+    }
+
+    const retiredBatterId = requireValidUuid(
+      req.body?.retiredBatterId,
+      "retiredBatterId",
+    );
+    const replacementBatterId = requireValidUuid(
+      req.body?.replacementBatterId,
+      "replacementBatterId",
+    );
+
+    if (req.body?.expectedStrikerId === undefined) {
+      throw new AppError(400, "expectedStrikerId is required (null if unset).");
+    }
+    if (req.body?.expectedNonStrikerId === undefined) {
+      throw new AppError(
+        400,
+        "expectedNonStrikerId is required (null if unset).",
+      );
+    }
+
+    const expectedStrikerId =
+      req.body.expectedStrikerId === null
+        ? null
+        : requireValidUuid(req.body.expectedStrikerId, "expectedStrikerId");
+
+    const expectedNonStrikerId =
+      req.body.expectedNonStrikerId === null
+        ? null
+        : requireValidUuid(
+            req.body.expectedNonStrikerId,
+            "expectedNonStrikerId",
+          );
+
+    const result = await inningsService.retireHurtBatter(id, authUser.userId, {
+      retiredBatterId,
+      replacementBatterId,
+      expectedStrikerId,
+      expectedNonStrikerId,
+    });
+
+    broadcastToMatch(result.innings.matchId, {
+      type: "SCORE_UPDATED",
+      matchId: result.innings.matchId,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Retired hurt recorded successfully.",
+      data: result,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+

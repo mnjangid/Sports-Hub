@@ -5,7 +5,7 @@ import { requireValidUuid } from "../utils/validation.js";
 
 type ExtraType = "WIDE" | "NO_BALL" | "BYE" | "LEG_BYE" | "PENALTY";
 
-type ScoreEventType = "DELIVERY" | "PENALTY_RUNS";
+type ScoreEventType = "DELIVERY" | "PENALTY_RUNS" | "RETIRED_HURT";
 
 type DismissalType =
   | "BOWLED"
@@ -726,6 +726,7 @@ export async function createScoreEvent(input: CreateScoreEventInput) {
               where: {
                 inningsId,
                 dismissedPlayerId: incomingBatterId,
+                eventType: { not: "RETIRED_HURT" },
               },
             });
 
@@ -925,6 +926,10 @@ export async function updateScoreEvent(
 
         if (!existingEvent) {
           throw new AppError(404, "Score event not found.");
+        }
+
+        if (existingEvent.eventType === "RETIRED_HURT") {
+          throw new AppError(400, "Retired hurt events cannot be edited.");
         }
 
         const innings = await tx.innings.findUnique({

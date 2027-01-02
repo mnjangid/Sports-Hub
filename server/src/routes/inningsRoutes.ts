@@ -43,6 +43,16 @@ router.patch(
 );
 
 router.patch(
+  "/:id/retired-hurt",
+  authMiddleware,
+  requireRole("ADMIN", "COORDINATOR"),
+  requireTournamentSportAccess({
+    resource: "innings",
+  }),
+  inningsController.retireHurt
+);
+
+router.patch(
   "/:id",
   authMiddleware,
   requireRole("ADMIN", "COORDINATOR"),
