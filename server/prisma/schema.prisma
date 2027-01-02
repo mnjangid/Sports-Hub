@@ -77,6 +77,7 @@ enum InningsStatus {
 enum ScoreEventType {
   DELIVERY
   PENALTY_RUNS
+  RETIRED_HURT
 }
 
 enum ExtraType {
@@ -152,6 +153,7 @@ model User {
   status          UserStatus @default(ACTIVE)
   createdAt       DateTime   @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime   @updatedAt @db.Timestamptz(3)
+  
 
   university University? @relation(fields: [universityId], references: [id], onDelete: Restrict)
 
@@ -168,6 +170,17 @@ model User {
   nonStrikerEvents ScoreEvent[] @relation("NonStriker")
   bowlingEvents    ScoreEvent[] @relation("Bowler")
   dismissals       ScoreEvent[] @relation("DismissedPlayer")
+  fieldingEvents   ScoreEvent[] @relation("ScoreEventFielder")
+  assistFieldingEvents ScoreEvent[] @relation("ScoreEventAssistFielder")
+  undoneScoreEvents    ScoreEvent[] @relation("ScoreEventUndoneBy")
+  prevStrikerEvents    ScoreEvent[] @relation("ScoreEventPrevStriker")
+  prevNonStrikerEvents ScoreEvent[] @relation("ScoreEventPrevNonStriker")
+  prevBowlerEvents     ScoreEvent[] @relation("ScoreEventPrevBowler")
+
+  currentStrikerInnings    Innings[] @relation("CurrentStriker")
+  currentNonStrikerInnings Innings[] @relation("CurrentNonStriker")
+  currentBowlerInnings     Innings[] @relation("CurrentBowler")
+  matchLineupPlayers       MatchLineupPlayer[]
 
   scoreRevisions ScoreEventRevision[] @relation("RevisionEditor")
 
@@ -307,6 +320,7 @@ model Team {
 
   battingInnings Innings[] @relation("BattingTeam")
   bowlingInnings Innings[] @relation("BowlingTeam")
+  matchLineupPlayers MatchLineupPlayer[]
 
   @@unique([id, tournamentId])
   @@unique([id, tournamentSportId])
@@ -351,6 +365,8 @@ model Match {
   tossWinnerTeamId  String?     @db.Uuid
   tossDecision      String?
   totalOvers        Int?
+  playersPerSide    Int         @default(11)
+  maxOversPerBowler Int?
   resultDescription String?
   createdAt         DateTime    @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime    @updatedAt @db.Timestamptz(3)
@@ -362,12 +378,31 @@ model Match {
   teamB      Team  @relation("MatchTeamB", fields: [teamBId, tournamentSportId], references: [id, tournamentSportId], onDelete: Restrict)
   winnerTeam Team? @relation("MatchWinner", fields: [winnerTeamId, tournamentSportId], references: [id, tournamentSportId], onDelete: Restrict)
 
-  innings Innings[]
-  notices Notice[]
+  innings       Innings[]
+  notices       Notice[]
+  lineupPlayers MatchLineupPlayer[]
 
   @@index([tournamentId, status])
   @@index([tournamentSportId, status])
   @@index([scheduledAt])
+}
+
+model MatchLineupPlayer {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  matchId           String   @db.Uuid
+  teamId            String   @db.Uuid
+  tournamentSportId String   @db.Uuid
+  userId            String   @db.Uuid
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  team  Team  @relation(fields: [teamId, tournamentSportId], references: [id, tournamentSportId], onDelete: Restrict)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([matchId, teamId, userId])
+  @@unique([matchId, userId])
+  @@index([matchId, teamId])
+  @@index([userId])
 }
 
 // ---------- CRICKET SCORING ----------
@@ -381,13 +416,24 @@ model Innings {
   totalRuns     Int          @default(0)
   wickets       Int          @default(0)
   totalBalls    Int          @default(0)
+  oversLimit        Int?
+  maxOversPerBowler Int?
+  revisedTarget     Int?
   status        InningsStatus @default(NOT_STARTED)
   createdAt     DateTime     @default(now()) @db.Timestamptz(3)
   updatedAt     DateTime     @updatedAt @db.Timestamptz(3)
 
+
+  currentStrikerId    String? @db.Uuid
+  currentNonStrikerId String? @db.Uuid
+  currentBowlerId     String? @db.Uuid
+
   match       Match @relation(fields: [matchId], references: [id], onDelete: Restrict)
   battingTeam Team  @relation("BattingTeam", fields: [battingTeamId], references: [id], onDelete: Restrict)
   bowlingTeam Team  @relation("BowlingTeam", fields: [bowlingTeamId], references: [id], onDelete: Restrict)
+  currentStriker User? @relation("CurrentStriker", fields: [currentStrikerId], references: [id], onDelete: Restrict)
+  currentNonStriker User? @relation("CurrentNonStriker", fields: [currentNonStrikerId], references: [id], onDelete: Restrict)
+  currentBowler User? @relation("CurrentBowler", fields: [currentBowlerId], references: [id], onDelete: Restrict)
 
   scoreEvents ScoreEvent[]
 
@@ -410,6 +456,15 @@ model ScoreEvent {
   isLegalDelivery   Boolean        @default(true)
   dismissedPlayerId String?        @db.Uuid
   dismissalType     DismissalType?
+  fielderId            String?        @db.Uuid
+  assistFielderId      String?        @db.Uuid
+  previousStrikerId    String?        @db.Uuid
+  previousNonStrikerId String?        @db.Uuid
+  previousBowlerId     String?        @db.Uuid
+  completedInnings     Boolean        @default(false)
+  isUndone             Boolean        @default(false)
+  undoneAt             DateTime?      @db.Timestamptz(3)
+  undoneBy             String?        @db.Uuid
   createdAt         DateTime       @default(now()) @db.Timestamptz(3)
   updatedAt         DateTime       @updatedAt @db.Timestamptz(3)
   completedRuns Int @default(0)
@@ -421,10 +476,17 @@ model ScoreEvent {
   nonStriker      User?  @relation("NonStriker", fields: [nonStrikerId], references: [id], onDelete: Restrict)
   bowler          User? @relation("Bowler", fields: [bowlerId], references: [id], onDelete: Restrict)
   dismissedPlayer User? @relation("DismissedPlayer", fields: [dismissedPlayerId], references: [id], onDelete: Restrict)
+  fielder            User? @relation("ScoreEventFielder", fields: [fielderId], references: [id], onDelete: Restrict)
+  assistFielder      User? @relation("ScoreEventAssistFielder", fields: [assistFielderId], references: [id], onDelete: Restrict)
+  previousStriker    User? @relation("ScoreEventPrevStriker", fields: [previousStrikerId], references: [id], onDelete: Restrict)
+  previousNonStriker User? @relation("ScoreEventPrevNonStriker", fields: [previousNonStrikerId], references: [id], onDelete: Restrict)
+  previousBowler     User? @relation("ScoreEventPrevBowler", fields: [previousBowlerId], references: [id], onDelete: Restrict)
+  undoneByUser       User? @relation("ScoreEventUndoneBy", fields: [undoneBy], references: [id], onDelete: Restrict)
 
   revisions ScoreEventRevision[]
 
   @@unique([inningsId, sequenceNumber])
+  @@index([inningsId, isUndone, sequenceNumber])
   @@index([strikerId])
   @@index([bowlerId])
 }

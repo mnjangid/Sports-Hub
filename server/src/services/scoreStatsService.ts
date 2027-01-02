@@ -20,7 +20,10 @@ export async function getInningsScorecard(inningsId: string) {
   }
 
   const events = await prisma.scoreEvent.findMany({
-    where: { inningsId },
+    where: {
+      inningsId,
+      isUndone: false,
+    },
     include: {
       striker: {
         select: { id: true, fullName: true },

@@ -170,7 +170,9 @@
 import type { Request, Response, NextFunction } from "express";
 import { Prisma, InningsStatus } from "../../generated/prisma/client.js";
 import * as inningsService from "../services/inningService.js";
+import { AppError } from "../utils/appError.js";
 import { requireValidUuid } from "../utils/validation.js";
+import { broadcastToMatch } from "../websocket/matchRooms.js";
 
 const INNINGS_STATUSES = [
   "NOT_STARTED",
@@ -201,11 +203,12 @@ export async function createInnings(
     if (
       typeof inningsNumber !== "number" ||
       !Number.isInteger(inningsNumber) ||
-      inningsNumber < 1
+      inningsNumber < 1 ||
+      inningsNumber > 2
     ) {
       res.status(400).json({
         success: false,
-        message: "inningsNumber must be a positive integer",
+        message: "inningsNumber must be 1 or 2",
       });
       return;
     }
@@ -332,6 +335,11 @@ export async function updateInnings(
       status: status as InningsStatus,
     });
 
+    broadcastToMatch(innings.matchId, {
+      type: "SCORE_UPDATED",
+      matchId: innings.matchId,
+    });
+
     res.status(200).json({ success: true, data: innings });
   } catch (err) {
     next(err);
@@ -365,6 +373,332 @@ export async function deleteInnings(
       return;
     }
 
+    next(err);
+  }
+}
+
+export async function updateBattingPair(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const id = requireValidUuid(req.params.id, "id");
+    const authUser = res.locals.authUser;
+
+    if (!authUser?.userId) {
+      throw new AppError(401, "Authentication required.");
+    }
+
+    const strikerId = requireValidUuid(req.body?.strikerId, "strikerId");
+    const nonStrikerId = requireValidUuid(req.body?.nonStrikerId, "nonStrikerId");
+
+    if (req.body?.expectedStrikerId === undefined) {
+      throw new AppError(400, "expectedStrikerId is required (null if unset).");
+    }
+    if (req.body?.expectedNonStrikerId === undefined) {
+      throw new AppError(400, "expectedNonStrikerId is required (null if unset).");
+    }
+
+    const expectedStrikerId =
+      req.body.expectedStrikerId === null
+        ? null
+        : requireValidUuid(req.body.expectedStrikerId, "expectedStrikerId");
+
+    const expectedNonStrikerId =
+      req.body.expectedNonStrikerId === null
+        ? null
+        : requireValidUuid(req.body.expectedNonStrikerId, "expectedNonStrikerId");
+
+    const innings = await inningsService.updateBattingPair(id, authUser.userId, {
+      strikerId,
+      nonStrikerId,
+      expectedStrikerId,
+      expectedNonStrikerId,
+    });
+
+    broadcastToMatch(innings.matchId, {
+      type: "SCORE_UPDATED",
+      matchId: innings.matchId,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Batting pair updated successfully.",
+      data: innings,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateBowler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const id = requireValidUuid(req.params.id, "id");
+    const authUser = res.locals.authUser;
+
+    if (!authUser?.userId) {
+      throw new AppError(401, "Authentication required.");
+    }
+
+    const bowlerId = requireValidUuid(req.body?.bowlerId, "bowlerId");
+
+    if (req.body?.expectedBowlerId === undefined) {
+      throw new AppError(400, "expectedBowlerId is required (null if unset).");
+    }
+
+    const expectedBowlerId =
+      req.body.expectedBowlerId === null
+        ? null
+        : requireValidUuid(req.body.expectedBowlerId, "expectedBowlerId");
+
+    const innings = await inningsService.updateBowler(id, authUser.userId, {
+      bowlerId,
+      expectedBowlerId,
+    });
+
+    broadcastToMatch(innings.matchId, {
+      type: "SCORE_UPDATED",
+      matchId: innings.matchId,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Bowler updated successfully.",
+      data: innings,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function retireHurt(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const id = requireValidUuid(req.params.id, "id");
+    const authUser = res.locals.authUser;
+
+    if (!authUser?.userId) {
+      throw new AppError(401, "Authentication required.");
+    }
+
+    const retiredBatterId = requireValidUuid(
+      req.body?.retiredBatterId,
+      "retiredBatterId",
+    );
+    const replacementBatterId = requireValidUuid(
+      req.body?.replacementBatterId,
+      "replacementBatterId",
+    );
+
+    if (req.body?.expectedStrikerId === undefined) {
+      throw new AppError(400, "expectedStrikerId is required (null if unset).");
+    }
+    if (req.body?.expectedNonStrikerId === undefined) {
+      throw new AppError(
+        400,
+        "expectedNonStrikerId is required (null if unset).",
+      );
+    }
+
+    const expectedStrikerId =
+      req.body.expectedStrikerId === null
+        ? null
+        : requireValidUuid(req.body.expectedStrikerId, "expectedStrikerId");
+
+    const expectedNonStrikerId =
+      req.body.expectedNonStrikerId === null
+        ? null
+        : requireValidUuid(
+            req.body.expectedNonStrikerId,
+            "expectedNonStrikerId",
+          );
+
+    const result = await inningsService.retireHurtBatter(id, authUser.userId, {
+      retiredBatterId,
+      replacementBatterId,
+      expectedStrikerId,
+      expectedNonStrikerId,
+    });
+
+    broadcastToMatch(result.innings.matchId, {
+      type: "SCORE_UPDATED",
+      matchId: result.innings.matchId,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Retired hurt recorded successfully.",
+      data: result,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateInningsLimits(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const id = requireValidUuid(req.params.id, "id");
+    const authUser = res.locals.authUser;
+
+    if (!authUser?.userId) {
+      throw new AppError(401, "Authentication required.");
+    }
+
+    const {
+      oversLimit,
+      maxOversPerBowler,
+      revisedTarget,
+      expectedOversLimit,
+      expectedMaxOversPerBowler,
+      expectedRevisedTarget,
+    } = req.body ?? {};
+
+    if (expectedOversLimit === undefined) {
+      throw new AppError(400, "expectedOversLimit is required (null if unset).");
+    }
+    if (expectedMaxOversPerBowler === undefined) {
+      throw new AppError(
+        400,
+        "expectedMaxOversPerBowler is required (null if unset).",
+      );
+    }
+    if (expectedRevisedTarget === undefined) {
+      throw new AppError(
+        400,
+        "expectedRevisedTarget is required (null if unset).",
+      );
+    }
+
+    if (
+      expectedOversLimit !== null &&
+      (typeof expectedOversLimit !== "number" ||
+        !Number.isInteger(expectedOversLimit))
+    ) {
+      throw new AppError(400, "expectedOversLimit must be an integer or null.");
+    }
+    if (
+      expectedMaxOversPerBowler !== null &&
+      (typeof expectedMaxOversPerBowler !== "number" ||
+        !Number.isInteger(expectedMaxOversPerBowler))
+    ) {
+      throw new AppError(
+        400,
+        "expectedMaxOversPerBowler must be an integer or null.",
+      );
+    }
+    if (
+      expectedRevisedTarget !== null &&
+      (typeof expectedRevisedTarget !== "number" ||
+        !Number.isInteger(expectedRevisedTarget))
+    ) {
+      throw new AppError(
+        400,
+        "expectedRevisedTarget must be an integer or null.",
+      );
+    }
+
+    if (
+      oversLimit !== undefined &&
+      (typeof oversLimit !== "number" || !Number.isInteger(oversLimit) || oversLimit < 1)
+    ) {
+      throw new AppError(400, "oversLimit must be a positive integer.");
+    }
+    if (
+      maxOversPerBowler !== undefined &&
+      (typeof maxOversPerBowler !== "number" ||
+        !Number.isInteger(maxOversPerBowler) ||
+        maxOversPerBowler < 1)
+    ) {
+      throw new AppError(400, "maxOversPerBowler must be a positive integer.");
+    }
+    if (
+      revisedTarget !== undefined &&
+      (typeof revisedTarget !== "number" ||
+        !Number.isInteger(revisedTarget) ||
+        revisedTarget < 1)
+    ) {
+      throw new AppError(400, "revisedTarget must be a positive integer.");
+    }
+
+    const innings = await inningsService.updateInningsLimits(
+      id,
+      authUser.userId,
+      {
+        ...(oversLimit !== undefined && { oversLimit }),
+        ...(maxOversPerBowler !== undefined && { maxOversPerBowler }),
+        ...(revisedTarget !== undefined && { revisedTarget }),
+        expectedOversLimit,
+        expectedMaxOversPerBowler,
+        expectedRevisedTarget,
+      },
+    );
+
+    broadcastToMatch(innings.matchId, {
+      type: "SCORE_UPDATED",
+      matchId: innings.matchId,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Innings limits updated successfully.",
+      data: innings,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function undoLastEvent(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const id = requireValidUuid(req.params.id, "id");
+    const authUser = res.locals.authUser;
+
+    if (!authUser?.userId) {
+      throw new AppError(401, "Authentication required.");
+    }
+
+    const expectedLastEventId = requireValidUuid(
+      req.body?.expectedLastEventId,
+      "expectedLastEventId",
+    );
+
+    const { reason } = req.body ?? {};
+    if (reason !== undefined && typeof reason !== "string") {
+      throw new AppError(400, "reason must be a string.");
+    }
+
+    const result = await inningsService.undoLastScoreEvent(id, authUser.userId, {
+      expectedLastEventId,
+      ...(reason !== undefined && { reason }),
+    });
+
+    broadcastToMatch(result.innings.matchId, {
+      type: "SCORE_UPDATED",
+      matchId: result.innings.matchId,
+    });
+
+    res.status(200).json({
+      success: true,
+      message: "Last score event undone successfully.",
+      data: result,
+    });
+  } catch (err) {
     next(err);
   }
 }

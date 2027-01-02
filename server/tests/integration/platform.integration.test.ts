@@ -635,6 +635,20 @@ test("2. Populated two-university tenant isolation, RBAC, CoordinatorAssignment 
     token: coordAToken,
     body: { teamId: teamA2Id, userId: playerA3Id, teamRole: "CAPTAIN" },
   });
+  const playerA4Id = (
+    await request("POST", "/api/auth/register", {
+      body: {
+        fullName: "Player A4",
+        email: "playera4@univa.test",
+        password: "Password123!",
+        universityId: univAId,
+      },
+    })
+  ).json.data.user.id as string;
+  await request("POST", "/api/team-memberships", {
+    token: coordAToken,
+    body: { teamId: teamA2Id, userId: playerA4Id, teamRole: "MEMBER" },
+  });
 
   const memB1Id = (
     await request("POST", "/api/team-memberships", {
@@ -659,7 +673,21 @@ test("2. Populated two-university tenant isolation, RBAC, CoordinatorAssignment 
   ).json.data.id as string;
   await request("PATCH", `/api/matches/${matchAId}`, {
     token: coordAToken,
-    body: { status: "LIVE" },
+    body: {
+      status: "LIVE",
+      totalOvers: 20,
+      playersPerSide: 2,
+      tossWinnerTeamId: teamA1Id,
+      tossDecision: "BAT",
+    },
+  });
+  await request("PATCH", `/api/matches/${matchAId}/playing-xi`, {
+    token: coordAToken,
+    body: { teamId: teamA1Id, playerIds: [playerA1Id, playerA2Id] },
+  });
+  await request("PATCH", `/api/matches/${matchAId}/playing-xi`, {
+    token: coordAToken,
+    body: { teamId: teamA2Id, playerIds: [playerA3Id, playerA4Id] },
   });
   const inningsAId = (
     await request("POST", "/api/innings", {
@@ -1295,6 +1323,26 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
     body: { teamId: cTeam1Id, userId: player3Id, teamRole: "CAPTAIN" },
   });
 
+  const registerAndAdd = async (fullName: string, email: string, teamId: string) => {
+    const reg = await request("POST", "/api/auth/register", {
+      body: { fullName, email, password: "Password123!", universityId: univ.id },
+    });
+    assert.equal(reg.status, 201);
+    const uid = reg.json.data.user.id as string;
+    const mem = await request("POST", "/api/team-memberships", {
+      token: adminToken,
+      body: { teamId, userId: uid, teamRole: "MEMBER" },
+    });
+    assert.equal(mem.status, 201);
+    return uid;
+  };
+
+  const extraBatterId = await registerAndAdd("Sub Batter", "sub.batter@mbm.test", cTeam2Id);
+  const spareBatterId = await registerAndAdd("Spare Batter", "spare.batter@mbm.test", cTeam2Id);
+  const player4Id = await registerAndAdd("Lions Bowler 2", "lions.p4@mbm.test", cTeam1Id);
+  const player5Id = await registerAndAdd("Lions Bowler 3", "lions.p5@mbm.test", cTeam1Id);
+  const spareBowlerId = await registerAndAdd("Lions Spare", "lions.spare@mbm.test", cTeam1Id);
+
   // D. Match creation & sport isolation
   const cricketMatchRes = await request("POST", "/api/matches", {
     token: adminToken,
@@ -1372,10 +1420,229 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
     token: adminToken,
     body: { status: "LIVE" },
   });
-  await request("PATCH", `/api/innings/${cricketInningsId}`, {
+
+  // Stage 3A: Starting innings without totalOvers and toss is rejected (409)
+  const startWithoutTossRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}`,
+    {
+      token: adminToken,
+      body: { status: "IN_PROGRESS" },
+    },
+  );
+  assert.equal(startWithoutTossRes.status, 409);
+
+  // Set toss with wrong batting team for innings 1 -> start rejected (409)
+  const firstOversRes = await request("PATCH", `/api/matches/${cricketMatchId}`, {
     token: adminToken,
-    body: { status: "IN_PROGRESS" },
+    body: {
+      totalOvers: 10,
+      playersPerSide: 3,
+      tossWinnerTeamId: cTeam1Id,
+      tossDecision: "BAT",
+    },
   });
+  assert.equal(firstOversRes.status, 200);
+  assert.equal(firstOversRes.json.data.maxOversPerBowler, 4); // max(ceil(10/5)=2, ceil(10/3)=4)
+
+  // Invalid maxOversPerBowler override (2 * 3 < 10) -> 400
+  const badBowlerCapRes = await request("PATCH", `/api/matches/${cricketMatchId}`, {
+    token: adminToken,
+    body: { maxOversPerBowler: 2 },
+  });
+  assert.equal(badBowlerCapRes.status, 400);
+
+  // Recalculate when totalOvers changes without override, then accept valid override
+  const recalcOversRes = await request("PATCH", `/api/matches/${cricketMatchId}`, {
+    token: adminToken,
+    body: { totalOvers: 6 },
+  });
+  assert.equal(recalcOversRes.status, 200);
+  assert.equal(recalcOversRes.json.data.maxOversPerBowler, 2); // max(ceil(6/5)=2, ceil(6/3)=2)
+
+  const wrongTossBattingRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}`,
+    {
+      token: adminToken,
+      body: { status: "IN_PROGRESS" },
+    },
+  );
+  assert.equal(wrongTossBattingRes.status, 409);
+
+  // Set matching toss (cTeam2Id BAT) and start innings 1
+  const validMatchUpdateRes = await request(
+    "PATCH",
+    `/api/matches/${cricketMatchId}`,
+    {
+      token: adminToken,
+      body: {
+        totalOvers: 1,
+        maxOversPerBowler: 1,
+        tossWinnerTeamId: cTeam2Id,
+        tossDecision: "BAT",
+      },
+    },
+  );
+  assert.equal(validMatchUpdateRes.status, 200);
+  assert.equal(validMatchUpdateRes.json.data.maxOversPerBowler, 1);
+
+  // Stage 3F: Starting innings 1 without playing XIs is rejected (409)
+  const startWithoutXIRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}`,
+    {
+      token: adminToken,
+      body: { status: "IN_PROGRESS" },
+    },
+  );
+  assert.equal(startWithoutXIRes.status, 409);
+
+  const setXI1Res = await request(
+    "PATCH",
+    `/api/matches/${cricketMatchId}/playing-xi`,
+    {
+      token: adminToken,
+      body: {
+        teamId: cTeam2Id,
+        playerIds: [player1Id, player2Id, extraBatterId],
+      },
+    },
+  );
+  assert.equal(setXI1Res.status, 200);
+
+  const setXI2Res = await request(
+    "PATCH",
+    `/api/matches/${cricketMatchId}/playing-xi`,
+    {
+      token: adminToken,
+      body: {
+        teamId: cTeam1Id,
+        playerIds: [player3Id, player4Id, player5Id],
+      },
+    },
+  );
+  assert.equal(setXI2Res.status, 200);
+
+  // Guest can read both XIs
+  const getXIRes = await request(
+    "GET",
+    `/api/matches/${cricketMatchId}/playing-xi?universityId=${univ.id}`,
+  );
+  assert.equal(getXIRes.status, 200);
+  assert.equal(getXIRes.json.data.teamA.players.length, 3);
+  assert.equal(getXIRes.json.data.teamB.players.length, 3);
+
+  const startInningsRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}`,
+    {
+      token: adminToken,
+      body: { status: "IN_PROGRESS" },
+    },
+  );
+  assert.equal(startInningsRes.status, 200);
+
+  // Unused player in XI (player5Id) can be swapped after start, while non-XI spareBatterId cannot bat
+  const swapUnusedRes = await request(
+    "PATCH",
+    `/api/matches/${cricketMatchId}/playing-xi`,
+    {
+      token: adminToken,
+      body: {
+        teamId: cTeam1Id,
+        playerIds: [player3Id, player4Id, spareBowlerId],
+      },
+    },
+  );
+  assert.equal(swapUnusedRes.status, 200);
+
+  // Once innings has started, changing toss/totalOvers/playersPerSide/maxOversPerBowler is blocked (409)
+  const lockedMatchRes = await request(
+    "PATCH",
+    `/api/matches/${cricketMatchId}`,
+    {
+      token: adminToken,
+      body: { maxOversPerBowler: 1 },
+    },
+  );
+  assert.equal(lockedMatchRes.status, 409);
+
+  // Stage 2: Set opening batting pair via PATCH /api/innings/:id/batting-pair
+  const setPairRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}/batting-pair`,
+    {
+      token: adminToken,
+      body: {
+        strikerId: player1Id,
+        nonStrikerId: player2Id,
+        expectedStrikerId: null,
+        expectedNonStrikerId: null,
+      },
+    },
+  );
+  assert.equal(setPairRes.status, 200);
+  assert.equal(setPairRes.json.data.currentStrikerId, player1Id);
+  assert.equal(setPairRes.json.data.currentNonStrikerId, player2Id);
+
+  // Stale expected pair must return 409
+  const stalePairRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}/batting-pair`,
+    {
+      token: adminToken,
+      body: {
+        strikerId: player2Id,
+        nonStrikerId: player1Id,
+        expectedStrikerId: null,
+        expectedNonStrikerId: null,
+      },
+    },
+  );
+  assert.equal(stalePairRes.status, 409);
+
+  // Stage 3B: Set current bowler via PATCH /api/innings/:id/bowler
+  const setBowlerRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}/bowler`,
+    {
+      token: adminToken,
+      body: {
+        bowlerId: player3Id,
+        expectedBowlerId: null,
+      },
+    },
+  );
+  assert.equal(setBowlerRes.status, 200);
+  assert.equal(setBowlerRes.json.data.currentBowlerId, player3Id);
+
+  // Stale expectedBowlerId must return 409
+  const staleBowlerRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}/bowler`,
+    {
+      token: adminToken,
+      body: {
+        bowlerId: player3Id,
+        expectedBowlerId: null,
+      },
+    },
+  );
+  assert.equal(staleBowlerRes.status, 409);
+
+  // Mismatched bowlerId on delivery must return 409
+  const mismatchedBowlerDeliveryRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: cricketInningsId,
+      bowlerId: player1Id,
+      runsOffBat: 1,
+      extras: 0,
+      completedRuns: 1,
+    },
+  });
+  assert.equal(mismatchedBowlerDeliveryRes.status, 409);
 
   const scoreRes = await request("POST", "/api/score-events", {
     token: adminToken,
@@ -1390,4 +1657,400 @@ test("3. Phase 2 multi-sport tournament, team uniqueness, student multi-sport me
     },
   });
   assert.equal(scoreRes.status, 201);
+
+  // Stage 3F: Removing a player who already batted/bowled (player1Id) is rejected (409), and non-XI spareBatterId is rejected (400)
+  const removeUsedPlayerRes = await request(
+    "PATCH",
+    `/api/matches/${cricketMatchId}/playing-xi`,
+    {
+      token: adminToken,
+      body: {
+        teamId: cTeam2Id,
+        playerIds: [player2Id, extraBatterId, spareBatterId],
+      },
+    },
+  );
+  assert.equal(removeUsedPlayerRes.status, 409);
+
+  const nonXIBatterRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}/retired-hurt`,
+    {
+      token: adminToken,
+      body: {
+        retiredBatterId: player1Id,
+        replacementBatterId: spareBatterId,
+        expectedStrikerId: player1Id,
+        expectedNonStrikerId: player2Id,
+      },
+    },
+  );
+  assert.equal(nonXIBatterRes.status, 400);
+
+  // Stage 3D: Retired hurt on innings 1, stale check, replacement at retired end, and return via batting-pair
+  const retireHurtRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}/retired-hurt`,
+    {
+      token: adminToken,
+      body: {
+        retiredBatterId: player1Id,
+        replacementBatterId: extraBatterId,
+        expectedStrikerId: player1Id,
+        expectedNonStrikerId: player2Id,
+      },
+    },
+  );
+  assert.equal(retireHurtRes.status, 200);
+  assert.equal(retireHurtRes.json.data.innings.currentStrikerId, extraBatterId);
+  assert.equal(retireHurtRes.json.data.innings.currentNonStrikerId, player2Id);
+  assert.equal(retireHurtRes.json.data.innings.wickets, 0);
+  assert.equal(retireHurtRes.json.data.innings.totalBalls, 1);
+  assert.equal(retireHurtRes.json.data.scoreEvent.eventType, "RETIRED_HURT");
+
+  // Retired-hurt batter (player1Id) can return later via batting-pair
+  const returnBatterRes = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}/batting-pair`,
+    {
+      token: adminToken,
+      body: {
+        strikerId: player1Id,
+        nonStrikerId: player2Id,
+        expectedStrikerId: extraBatterId,
+        expectedNonStrikerId: player2Id,
+      },
+    },
+  );
+  assert.equal(returnBatterRes.status, 200);
+
+  // Stage 3G: Fielder rules on dismissals (CAUGHT, STUMPED, substitute fielder)
+  const caughtNoFielderRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: cricketInningsId,
+      runsOffBat: 0,
+      extras: 0,
+      completedRuns: 0,
+      dismissedPlayerId: player1Id,
+      dismissalType: "CAUGHT",
+      incomingBatterId: extraBatterId,
+    },
+  });
+  assert.equal(caughtNoFielderRes.status, 400);
+
+  const stumpedByBowlerRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: cricketInningsId,
+      runsOffBat: 0,
+      extras: 0,
+      completedRuns: 0,
+      dismissedPlayerId: player1Id,
+      dismissalType: "STUMPED",
+      incomingBatterId: extraBatterId,
+      fielderId: player3Id, // current bowler cannot stump
+    },
+  });
+  assert.equal(stumpedByBowlerRes.status, 400);
+
+  const stumpedBySubRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: cricketInningsId,
+      runsOffBat: 0,
+      extras: 0,
+      completedRuns: 0,
+      dismissedPlayerId: player1Id,
+      dismissalType: "STUMPED",
+      incomingBatterId: extraBatterId,
+      fielderId: player5Id, // sub not in bowling XI cannot stump
+    },
+  });
+  assert.equal(stumpedBySubRes.status, 400);
+
+  const caughtBySubRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: cricketInningsId,
+      runsOffBat: 0,
+      extras: 0,
+      completedRuns: 0,
+      dismissedPlayerId: player1Id,
+      dismissalType: "CAUGHT",
+      incomingBatterId: extraBatterId,
+      fielderId: player5Id, // active bowling-team sub allowed for CAUGHT
+    },
+  });
+  assert.equal(caughtBySubRes.status, 201);
+  assert.equal(caughtBySubRes.json.data.scoreEvent.fielderId, player5Id);
+
+  // Failed transaction inside createScoreEvent leaves no ScoreEvent or Innings change
+  const failedScoreRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: cricketInningsId,
+      runsOffBat: 0,
+      extras: 0,
+      completedRuns: 0,
+      dismissedPlayerId: extraBatterId,
+      dismissalType: "CAUGHT",
+      fielderId: player4Id,
+      incomingBatterId: player3Id, // bowling team player cannot bat
+    },
+  });
+  assert.equal(failedScoreRes.status, 400);
+
+  const eventsAfterFailure = await prisma.scoreEvent.findMany({
+    where: { inningsId: cricketInningsId },
+  });
+  assert.equal(eventsAfterFailure.length, 3);
+
+  const inningsAfterFailure = await prisma.innings.findUnique({
+    where: { id: cricketInningsId },
+  });
+  assert.equal(inningsAfterFailure?.totalRuns, 4);
+  assert.equal(inningsAfterFailure?.totalBalls, 2);
+  assert.equal(inningsAfterFailure?.wickets, 1);
+  assert.equal(inningsAfterFailure?.currentStrikerId, extraBatterId);
+  assert.equal(inningsAfterFailure?.currentNonStrikerId, player2Id);
+
+  // Stage 3C: Max 2 innings, innings 2 rules, target, chase completion, and result lock
+  const innings3Res = await request("POST", "/api/innings", {
+    token: adminToken,
+    body: {
+      matchId: cricketMatchId,
+      inningsNumber: 3,
+      battingTeamId: cTeam1Id,
+      bowlingTeamId: cTeam2Id,
+    },
+  });
+  assert.equal(innings3Res.status, 400);
+
+  // Unswapped innings 2 rejected (400)
+  const badTeamsInnings2Res = await request("POST", "/api/innings", {
+    token: adminToken,
+    body: {
+      matchId: cricketMatchId,
+      inningsNumber: 2,
+      battingTeamId: cTeam2Id,
+      bowlingTeamId: cTeam1Id,
+    },
+  });
+  assert.equal(badTeamsInnings2Res.status, 400);
+
+  // Valid swapped innings 2 created, but cannot start while innings 1 is IN_PROGRESS (409)
+  const innings2Res = await request("POST", "/api/innings", {
+    token: adminToken,
+    body: {
+      matchId: cricketMatchId,
+      inningsNumber: 2,
+      battingTeamId: cTeam1Id,
+      bowlingTeamId: cTeam2Id,
+    },
+  });
+  assert.equal(innings2Res.status, 201);
+  const innings2Id = innings2Res.json.data.id as string;
+
+  const earlyStart2Res = await request("PATCH", `/api/innings/${innings2Id}`, {
+    token: adminToken,
+    body: { status: "IN_PROGRESS" },
+  });
+  assert.equal(earlyStart2Res.status, 409);
+
+  // Complete innings 1, then start innings 2 and verify targetRuns = 5
+  const completeInnings1Res = await request(
+    "PATCH",
+    `/api/innings/${cricketInningsId}`,
+    {
+      token: adminToken,
+      body: { status: "COMPLETED" },
+    },
+  );
+  assert.equal(completeInnings1Res.status, 200);
+
+  const startInnings2Res = await request("PATCH", `/api/innings/${innings2Id}`, {
+    token: adminToken,
+    body: { status: "IN_PROGRESS" },
+  });
+  assert.equal(startInnings2Res.status, 200);
+  assert.equal(startInnings2Res.json.data.targetRuns, 5);
+
+  // Stage 3E: Revise target on innings 2 to 6 via PATCH /api/innings/:id/limits
+  const reviseTargetRes = await request(
+    "PATCH",
+    `/api/innings/${innings2Id}/limits`,
+    {
+      token: adminToken,
+      body: {
+        revisedTarget: 6,
+        expectedOversLimit: null,
+        expectedMaxOversPerBowler: null,
+        expectedRevisedTarget: null,
+      },
+    },
+  );
+  assert.equal(reviseTargetRes.status, 200);
+  assert.equal(reviseTargetRes.json.data.revisedTarget, 6);
+  assert.equal(reviseTargetRes.json.data.targetRuns, 6);
+
+  const matchWithTargetRes = await request(
+    "GET",
+    `/api/matches/${cricketMatchId}?universityId=${univ.id}`,
+  );
+  assert.equal(matchWithTargetRes.status, 200);
+  assert.equal(matchWithTargetRes.json.data.targetRuns, 6);
+
+  // Chase revised target via two penalty-run events (5 < 6 stays IN_PROGRESS, +1 = 6 >= 6 wins)
+  const firstPenaltyRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: innings2Id,
+      runsOffBat: 0,
+      extras: 5,
+      extraType: "PENALTY",
+      eventType: "PENALTY_RUNS",
+    },
+  });
+  assert.equal(firstPenaltyRes.status, 201);
+
+  const midChaseMatchRes = await request(
+    "GET",
+    `/api/matches/${cricketMatchId}?universityId=${univ.id}`,
+  );
+  assert.equal(midChaseMatchRes.json.data.status, "LIVE");
+
+  const chaseWinRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: innings2Id,
+      runsOffBat: 0,
+      extras: 1,
+      extraType: "PENALTY",
+      eventType: "PENALTY_RUNS",
+    },
+  });
+  assert.equal(chaseWinRes.status, 201);
+
+  const completedMatchRes = await request(
+    "GET",
+    `/api/matches/${cricketMatchId}?universityId=${univ.id}`,
+  );
+  assert.equal(completedMatchRes.json.data.status, "COMPLETED");
+  assert.equal(completedMatchRes.json.data.winnerTeamId, cTeam1Id);
+  assert.equal(
+    completedMatchRes.json.data.resultDescription,
+    "Lions won by 2 wickets",
+  );
+
+  // Stage 4A: Undo winning penalty event -> reopens innings 2 & match, stale undo 409, then re-win
+  const winningEventId = chaseWinRes.json.data.scoreEvent.id as string;
+  const undoChaseRes = await request(
+    "POST",
+    `/api/innings/${innings2Id}/undo`,
+    {
+      token: adminToken,
+      body: { expectedLastEventId: winningEventId },
+    },
+  );
+  assert.equal(undoChaseRes.status, 200);
+  assert.equal(undoChaseRes.json.data.innings.status, "IN_PROGRESS");
+  assert.equal(undoChaseRes.json.data.innings.totalRuns, 5);
+  assert.equal(undoChaseRes.json.data.undoneEvent.isUndone, true);
+
+  const reopenedMatchRes = await request(
+    "GET",
+    `/api/matches/${cricketMatchId}?universityId=${univ.id}`,
+  );
+  assert.equal(reopenedMatchRes.json.data.status, "LIVE");
+  assert.equal(reopenedMatchRes.json.data.winnerTeamId, null);
+
+  // Undone event is excluded from GET /api/innings/:id _count.scoreEvents and cannot be edited (409)
+  const inningsAfterUndoRes = await request(
+    "GET",
+    `/api/innings/${innings2Id}?universityId=${univ.id}`,
+  );
+  assert.equal(inningsAfterUndoRes.status, 200);
+  assert.equal(inningsAfterUndoRes.json.data._count.scoreEvents, 1);
+
+  const editUndoneRes = await request(
+    "PATCH",
+    `/api/score-events/${winningEventId}/correct`,
+    {
+      token: adminToken,
+      body: { extras: 2, reason: "Try editing undone event" },
+    },
+  );
+  assert.equal(editUndoneRes.status, 409);
+
+  // Stale undo with same event ID returns 409
+  const staleUndoRes = await request(
+    "POST",
+    `/api/innings/${innings2Id}/undo`,
+    {
+      token: adminToken,
+      body: { expectedLastEventId: winningEventId },
+    },
+  );
+  assert.equal(staleUndoRes.status, 409);
+
+  // Undoing innings 1 after innings 2 started returns 409
+  const undoInnings1Res = await request(
+    "POST",
+    `/api/innings/${cricketInningsId}/undo`,
+    {
+      token: adminToken,
+      body: { expectedLastEventId: caughtBySubRes.json.data.scoreEvent.id },
+    },
+  );
+  assert.equal(undoInnings1Res.status, 409);
+
+  // Re-score winning run (sequence number increments past undone event) -> match completes again
+  const reWinRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: innings2Id,
+      runsOffBat: 0,
+      extras: 1,
+      extraType: "PENALTY",
+      eventType: "PENALTY_RUNS",
+    },
+  });
+  assert.equal(reWinRes.status, 201);
+  assert.equal(reWinRes.json.data.scoreEvent.sequenceNumber, 3);
+
+  // Scoring after completion rejected (409)
+  const postCompletionScoreRes = await request("POST", "/api/score-events", {
+    token: adminToken,
+    body: {
+      inningsId: innings2Id,
+      runsOffBat: 0,
+      extras: 5,
+      extraType: "PENALTY",
+      eventType: "PENALTY_RUNS",
+    },
+  });
+  assert.equal(postCompletionScoreRes.status, 409);
+
+  // Contradicting manual match result edit rejected (409), while CANCELLED still works
+  const contradictingResultRes = await request(
+    "PATCH",
+    `/api/matches/${cricketMatchId}`,
+    {
+      token: adminToken,
+      body: { winnerTeamId: cTeam2Id },
+    },
+  );
+  assert.equal(contradictingResultRes.status, 409);
+
+  const cancelMatchRes = await request(
+    "PATCH",
+    `/api/matches/${cricketMatchId}`,
+    {
+      token: adminToken,
+      body: { status: "CANCELLED" },
+    },
+  );
+  assert.equal(cancelMatchRes.status, 200);
+  assert.equal(cancelMatchRes.json.data.status, "CANCELLED");
 });

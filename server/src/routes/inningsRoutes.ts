@@ -23,6 +23,56 @@ router.get("/", inningsController.listInnings);
 router.get("/:id", inningsController.getInnings);
 
 router.patch(
+  "/:id/batting-pair",
+  authMiddleware,
+  requireRole("ADMIN", "COORDINATOR"),
+  requireTournamentSportAccess({
+    resource: "innings",
+  }),
+  inningsController.updateBattingPair
+);
+
+router.patch(
+  "/:id/bowler",
+  authMiddleware,
+  requireRole("ADMIN", "COORDINATOR"),
+  requireTournamentSportAccess({
+    resource: "innings",
+  }),
+  inningsController.updateBowler
+);
+
+router.patch(
+  "/:id/retired-hurt",
+  authMiddleware,
+  requireRole("ADMIN", "COORDINATOR"),
+  requireTournamentSportAccess({
+    resource: "innings",
+  }),
+  inningsController.retireHurt
+);
+
+router.patch(
+  "/:id/limits",
+  authMiddleware,
+  requireRole("ADMIN", "COORDINATOR"),
+  requireTournamentSportAccess({
+    resource: "innings",
+  }),
+  inningsController.updateInningsLimits
+);
+
+router.post(
+  "/:id/undo",
+  authMiddleware,
+  requireRole("ADMIN", "COORDINATOR"),
+  requireTournamentSportAccess({
+    resource: "innings",
+  }),
+  inningsController.undoLastEvent
+);
+
+router.patch(
   "/:id",
   authMiddleware,
   requireRole("ADMIN", "COORDINATOR"),

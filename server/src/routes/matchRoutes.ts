@@ -21,6 +21,18 @@ router.get("/", matchController.listMatches);
 
 router.get("/:id", matchController.getMatch);
 
+router.get("/:id/playing-xi", matchController.getMatchPlayingXI);
+
+router.patch(
+  "/:id/playing-xi",
+  authMiddleware,
+  requireRole("ADMIN", "COORDINATOR"),
+  requireTournamentSportAccess({
+    resource: "match",
+  }),
+  matchController.setMatchPlayingXI
+);
+
 router.patch(
   "/:id",
   authMiddleware,
